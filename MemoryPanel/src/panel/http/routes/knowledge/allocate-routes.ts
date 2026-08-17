@@ -21,6 +21,7 @@ import {
   isTeamMember,
   ASSET_TYPE_WIKI,
   ASSET_TYPE_CODE_GRAPH,
+  ASSET_TYPE_PROJECT_COLLECTION,
 } from './common.js';
 
 interface AssetRaw {
@@ -43,7 +44,13 @@ interface BindingRaw {
   created_by?: string;
 }
 
-const KNOWLEDGE_ASSET_TYPES = [ASSET_TYPE_WIKI, ASSET_TYPE_CODE_GRAPH];
+const KNOWLEDGE_ASSET_TYPES = [
+  ASSET_TYPE_WIKI,
+  ASSET_TYPE_CODE_GRAPH,
+  // 项目知识集与 wiki / code-graph 一样是可分配的知识资产，
+  // injection_mode 同为 'tool'（Proxy 渲染 <knowledge_tools>）。
+  ASSET_TYPE_PROJECT_COLLECTION,
+];
 const VALID_VISIBILITY = ['private', 'team', 'restricted', 'agent', 'task'];
 
 export function registerKnowledgeAllocateRoutes(api: Hono, deps: PanelDeps): void {

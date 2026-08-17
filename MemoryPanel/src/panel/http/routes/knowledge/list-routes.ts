@@ -1,6 +1,7 @@
 /**
  * /api/v1/knowledge/wiki/team-assets
  * /api/v1/knowledge/code-graph/team-assets
+ * /api/v1/knowledge/project-collection/team-assets
  *
  * 团队池：meta list-accessible（visibility=team）→ KS get 补运营状态。
  */
@@ -20,14 +21,16 @@ import {
   isActiveMetaAsset,
   ASSET_TYPE_WIKI,
   ASSET_TYPE_CODE_GRAPH,
+  ASSET_TYPE_PROJECT_COLLECTION,
   type KnowledgeAssetMetaRaw,
+  type KnowledgeAssetType,
 } from './common.js';
 
 function registerTeamAssets(
   api: Hono,
   deps: PanelDeps,
   path: string,
-  assetType: typeof ASSET_TYPE_WIKI | typeof ASSET_TYPE_CODE_GRAPH,
+  assetType: KnowledgeAssetType,
 ): void {
   const mw = validatePanelMetaHeaders(deps);
   api.post(path, mw, async (c) => {
@@ -61,4 +64,5 @@ function registerTeamAssets(
 export function registerKnowledgeListRoutes(api: Hono, deps: PanelDeps): void {
   registerTeamAssets(api, deps, '/knowledge/wiki/team-assets', ASSET_TYPE_WIKI);
   registerTeamAssets(api, deps, '/knowledge/code-graph/team-assets', ASSET_TYPE_CODE_GRAPH);
+  registerTeamAssets(api, deps, '/knowledge/project-collection/team-assets', ASSET_TYPE_PROJECT_COLLECTION);
 }

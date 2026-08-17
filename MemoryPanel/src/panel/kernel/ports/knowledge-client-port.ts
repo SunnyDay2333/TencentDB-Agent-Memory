@@ -151,6 +151,161 @@ export interface CodeGraphToolResult {
   isError: boolean;
 }
 
+// ── Project Collection（项目知识集）──
+// 复合知识资产：Collection(pc-) → Project(proj-) → Wiki(wiki-)。
+// 对齐 KS /v3/project-collection/*（见 MemoryKnowledge/openapi.yaml）。
+
+export type AssetVisibility = 'private' | 'team' | 'restricted' | 'agent' | 'task';
+
+export interface ProjectCollectionDetail {
+  collection_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  /** `description` 的别名，对齐 knowledge entity 字段名。 */
+  summary: string | null;
+  owner_user_id: string | null;
+  visibility: AssetVisibility;
+  /** 工具自发现基址（含 /v3），供 Agent 调 tools/list|call。 */
+  service_url: string | null;
+  status: 'ready';
+  type: 'project-collection';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeProjectDetail {
+  project_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  /** 仅元数据，本服务不克隆仓库。 */
+  repository_urls: string[];
+  tags: string[];
+  owner_user_id: string | null;
+  visibility: AssetVisibility;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectAssetBinding {
+  asset_type: 'wiki' | 'code_graph';
+  asset_id: string;
+  created_at: string;
+}
+
+/** `/project-collection/get` 返回：Collection 详情 + 其 Project 列表。 */
+export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
+  project_count: number;
+  projects: KnowledgeProjectDetail[];
+}
+
+/** `/project-collection/project/get` 返回：Project 详情 + 绑定资产 + 所属集合。 */
+export interface KnowledgeProjectWithBindings extends KnowledgeProjectDetail {
+  assets: ProjectAssetBinding[];
+  collection_ids: string[];
+}
+
+export interface ProjectCollectionListResult {
+  items: ProjectCollectionDetail[];
+  total: number;
+}
+
+export interface KnowledgeProjectListResult {
+  items: KnowledgeProjectDetail[];
+  total: number;
+  /** 仅按 collection_id 查询时返回。 */
+  collection?: { collection_id: string; name: string };
+}
+
+export interface ProjectBindResult {
+  collection_id: string;
+  project_id: string;
+  created?: boolean;
+  removed?: boolean;
+}
+
+export interface AssetBindResult {
+  project_id: string;
+  asset_type: string;
+  asset_id: string;
+  created?: boolean;
+  removed?: boolean;
+}
+
+/** 一条可追溯证据（跨项目搜索结果项）。 */
+export interface KnowledgeEvidence {
+  project_id: string;
+  project_name: string;
+  source_type: 'wiki' | 'code';
+  asset_id: string;
+  title: string;
+  location: string;
+  snippet: string;
+  local_rank: number;
+  /** 本 Wiki 内 BM25 分——不可跨 Wiki 比较。 */
+  raw_score: number | null;
+  /** 唯一可用于跨 Wiki 全局排序的分数（RRF）。 */
+  fusion_score: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface CrossWikiSearchStats {
+  project_count: number;
+  wiki_binding_count: number;
+  unique_wiki_count: number;
+  /** @deprecated `wiki_binding_count` 的别名。 */
+  wiki_count: number;
+  searched_wiki_count: number;
+  failed_wiki_count: number;
+  attribution_failure_count: number;
+  candidate_count: number;
+  returned_count: number;
+  partial: boolean;
+}
+
+export interface CrossWikiSearchResult {
+  collection: { collection_id: string; name: string };
+  query: string;
+  results: KnowledgeEvidence[];
+  groups: Array<{
+    project_id: string;
+    project_name: string;
+    result_count: number;
+    result_indexes: number[];
+  }>;
+  failures: Array<{
+    project_id: string;
+    project_name: string;
+    asset_id: string;
+    reason: 'not_found' | 'not_ready' | 'error';
+    message?: string;
+    status?: string;
+  }>;
+  stats: CrossWikiSearchStats;
+}
+
+export interface ProjectCollectionCreateInput {
+  name: string;
+  description?: string | null;
+  visibility?: AssetVisibility;
+}
+
+export interface KnowledgeProjectCreateInput {
+  name: string;
+  description?: string | null;
+  repository_urls?: string[];
+  tags?: string[];
+  visibility?: AssetVisibility;
+}
+
+export interface CrossWikiSearchInput {
+  query: string;
+  project_ids?: string[];
+  limit?: number;
+  per_wiki_limit?: number;
+}
+
 // ── Port ──
 
 export interface KnowledgeClientPort {
@@ -186,4 +341,27 @@ export interface KnowledgeClientPort {
   codeGraphDelete(codeGraphIds: string[]): Promise<BatchDeleteResult>;
   codeGraphUpdateMeta(codeGraphId: string, patch: { repo_name?: string; summary?: string | null }): Promise<CodeGraphDetail>;
   codeGraphQuery(codeGraphId: string, tool: string, params: Record<string, unknown>): Promise<CodeGraphToolResult>;
+
+  // ── Project Collection ──
+  // create/list 与绑定类带 team_id（KS 侧再校验归属）；其余 id-only 寻址，
+  // 由 KS 按 service_id 收敛，Panel 侧另有 meta_asset 权限门控。
+  projectCollectionCreate(teamId: string, input: ProjectCollectionCreateInput, userId?: string): Promise<ProjectCollectionDetail>;
+  projectCollectionGet(collectionId: string): Promise<ProjectCollectionWithProjects>;
+  projectCollectionList(teamId: string, opts?: { limit?: number; offset?: number }): Promise<ProjectCollectionListResult>;
+  projectCollectionUpdate(collectionId: string, patch: { name?: string; description?: string | null; visibility?: AssetVisibility }): Promise<ProjectCollectionDetail>;
+  projectCollectionDelete(collectionId: string): Promise<{ collection_id: string; deleted: boolean }>;
+
+  knowledgeProjectCreate(teamId: string, input: KnowledgeProjectCreateInput, userId?: string): Promise<KnowledgeProjectDetail>;
+  knowledgeProjectGet(projectId: string): Promise<KnowledgeProjectWithBindings>;
+  /** 传 collectionId 列该集合成员；传 teamId 列团队全部。 */
+  knowledgeProjectList(params: { collectionId?: string; teamId?: string; limit?: number; offset?: number }): Promise<KnowledgeProjectListResult>;
+  knowledgeProjectUpdate(projectId: string, patch: { name?: string; description?: string | null; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility }): Promise<KnowledgeProjectDetail>;
+  knowledgeProjectDelete(projectId: string): Promise<{ project_id: string; deleted: boolean }>;
+
+  projectCollectionBindProject(teamId: string, collectionId: string, projectId: string, position?: number): Promise<ProjectBindResult>;
+  projectCollectionUnbindProject(teamId: string, collectionId: string, projectId: string): Promise<ProjectBindResult>;
+  projectCollectionBindAsset(teamId: string, projectId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
+  projectCollectionUnbindAsset(teamId: string, projectId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
+
+  projectCollectionWikiSearch(collectionId: string, input: CrossWikiSearchInput): Promise<CrossWikiSearchResult>;
 }

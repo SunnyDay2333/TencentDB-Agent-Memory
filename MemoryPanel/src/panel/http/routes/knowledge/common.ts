@@ -132,6 +132,14 @@ export async function runKs<T>(
 // asset_id == knowledge_id（wiki_id / cg_id），asset_type 映射如下。
 export const ASSET_TYPE_WIKI = 'llm_wiki';
 export const ASSET_TYPE_CODE_GRAPH = 'code_graph';
+/** 项目知识集（复合知识资产）；asset_id == KS 的 collection_id（pc-...）。 */
+export const ASSET_TYPE_PROJECT_COLLECTION = 'project_collection';
+
+/** 三类知识资产的 asset_type 联合。 */
+export type KnowledgeAssetType =
+  | typeof ASSET_TYPE_WIKI
+  | typeof ASSET_TYPE_CODE_GRAPH
+  | typeof ASSET_TYPE_PROJECT_COLLECTION;
 
 /**
  * create 时（ForCaller）幂等登记 meta_asset：asset_id = KS 返回的 knowledge_id。
@@ -144,7 +152,11 @@ export async function ensureKnowledgeAsset(
   params: {
     assetId: string;
     teamId: string;
-    assetType: typeof ASSET_TYPE_WIKI | typeof ASSET_TYPE_CODE_GRAPH;
+    assetType: KnowledgeAssetType;
+    /** 资产说明；写入 meta_asset.description，供团队资产列表展示。 */
+    description?: string | null;
+    /** 可见性，默认 team。 */
+    visibility?: string;
     name: string;
     ownerUserId: string;
     serviceUrl?: string | null;
@@ -168,9 +180,10 @@ export async function ensureKnowledgeAsset(
       team_id: params.teamId,
       asset_type: params.assetType,
       name: params.name,
+      description: params.description ?? undefined,
       owner_user_id: params.ownerUserId,
       source_type: 'manual',
-      visibility: 'team',
+      visibility: params.visibility ?? 'team',
       content_ref: params.serviceUrl ?? undefined,
     },
     ctx,
@@ -181,7 +194,10 @@ export async function ensureKnowledgeAsset(
     });
     return { ok: false, env: createEnv };
   }
-  log.info('[ensure-knowledge-asset] created', { asset_id: params.assetId, visibility: 'team' });
+  log.info('[ensure-knowledge-asset] created', {
+    asset_id: params.assetId,
+    visibility: params.visibility ?? 'team',
+  });
   return { ok: true };
 }
 
@@ -358,8 +374,53 @@ export interface KnowledgeAssetListItem {
   branch?: string;
   commit_hash?: string | null;
   stats?: { files: number; nodes: number; edges: number } | null;
+  /** project_collection 专有：集合内 Project 数量。 */
+  project_count?: number;
+  /** project_collection 专有：工具自发现基址。 */
+  service_url?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+/**
+ * Collection 的 KS join。Collection 没有构建流水线（创建即 ready），KS 侧补的是
+ * 项目数与 service_url —— 列表页要用它们显示"N 个项目"和判断是否可被 Agent 发现。
+ */
+async function joinCollectionKs(
+  kc: ReturnType<PanelDeps['knowledgeClientFactory']>,
+  meta: KnowledgeAssetMetaRaw,
+): Promise<KnowledgeAssetListItem> {
+  const base: KnowledgeAssetListItem = {
+    knowledge_id: meta.asset_id,
+    asset_type: meta.asset_type,
+    name: meta.name,
+    description: meta.description ?? null,
+    visibility: meta.visibility,
+    owner_user_id: meta.owner_user_id,
+    meta_status: meta.status,
+    status: 'missing',
+    ks_missing: true,
+    created_at: meta.created_at,
+    updated_at: meta.updated_at,
+  };
+  try {
+    const ks = await kc.projectCollectionGet(meta.asset_id);
+    return {
+      ...base,
+      name: ks.name,
+      description: ks.description,
+      summary: ks.summary,
+      status: ks.status,
+      team_id: ks.team_id,
+      project_count: ks.project_count,
+      service_url: ks.service_url,
+      ks_missing: false,
+      created_at: ks.created_at,
+      updated_at: ks.updated_at,
+    };
+  } catch {
+    return base;
+  }
 }
 
 async function joinWikiKs(
@@ -444,10 +505,15 @@ export async function joinKnowledgeAssetsWithKs(
   deps: PanelDeps,
   ctx: MetaCallContext,
   assets: KnowledgeAssetMetaRaw[],
-  assetType: typeof ASSET_TYPE_WIKI | typeof ASSET_TYPE_CODE_GRAPH,
+  assetType: KnowledgeAssetType,
 ): Promise<KnowledgeAssetListItem[]> {
   const kc = deps.knowledgeClientFactory(ctx.instanceId);
-  const joiner = assetType === ASSET_TYPE_WIKI ? joinWikiKs : joinCodeKs;
+  const joiner =
+    assetType === ASSET_TYPE_WIKI
+      ? joinWikiKs
+      : assetType === ASSET_TYPE_PROJECT_COLLECTION
+        ? joinCollectionKs
+        : joinCodeKs;
   const settled = await Promise.allSettled(assets.map((a) => joiner(kc, a)));
   return settled.map((r, i) => {
     const meta = assets[i];
@@ -483,8 +549,11 @@ export async function joinKnowledgeAssetsWithKs(
 async function fetchKsOnlyItems(
   kc: ReturnType<PanelDeps['knowledgeClientFactory']>,
   teamId: string,
-  assetType: typeof ASSET_TYPE_WIKI | typeof ASSET_TYPE_CODE_GRAPH,
+  assetType: KnowledgeAssetType,
 ): Promise<KnowledgeAssetListItem[]> {
+  // Collection 的 meta_asset 在 create 时同步登记，不存在"KS 有而 meta 没有"的
+  // 中间态（wiki/code-graph 的构建中状态才有），因此无需补 KS-only 项。
+  if (assetType === ASSET_TYPE_PROJECT_COLLECTION) return [];
   try {
     if (assetType === ASSET_TYPE_WIKI) {
       const res = await kc.wikiList(teamId);
@@ -548,7 +617,7 @@ export async function mergeWithKsOnlyItems(
   ctx: MetaCallContext,
   teamId: string,
   joined: KnowledgeAssetListItem[],
-  assetType: typeof ASSET_TYPE_WIKI | typeof ASSET_TYPE_CODE_GRAPH,
+  assetType: KnowledgeAssetType,
 ): Promise<KnowledgeAssetListItem[]> {
   const kc = deps.knowledgeClientFactory(ctx.instanceId);
   const ksItems = await fetchKsOnlyItems(kc, teamId, assetType);

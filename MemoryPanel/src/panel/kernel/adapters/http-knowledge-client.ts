@@ -30,6 +30,19 @@ import type {
   CodeGraphListResult,
   CodeGraphSyncResult,
   CodeGraphToolResult,
+  AssetVisibility,
+  ProjectCollectionDetail,
+  ProjectCollectionWithProjects,
+  ProjectCollectionListResult,
+  ProjectCollectionCreateInput,
+  KnowledgeProjectDetail,
+  KnowledgeProjectWithBindings,
+  KnowledgeProjectListResult,
+  KnowledgeProjectCreateInput,
+  ProjectBindResult,
+  AssetBindResult,
+  CrossWikiSearchInput,
+  CrossWikiSearchResult,
 } from '../ports/knowledge-client-port.js';
 
 export interface KnowledgeClientConfig {
@@ -186,5 +199,163 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
 
   async codeGraphQuery(codeGraphId: string, tool: string, params: Record<string, unknown>): Promise<CodeGraphToolResult> {
     return this.post(`/v3/code-graph/${tool}`, { code_graph_id: codeGraphId, ...params });
+  }
+
+  // ── Project Collection（KS /v3/project-collection/*）──
+
+  async projectCollectionCreate(
+    teamId: string,
+    input: ProjectCollectionCreateInput,
+    userId?: string,
+  ): Promise<ProjectCollectionDetail> {
+    return this.post('/v3/project-collection/create', {
+      team_id: teamId,
+      name: input.name,
+      description: input.description,
+      visibility: input.visibility,
+      user_id: userId,
+    });
+  }
+
+  async projectCollectionGet(collectionId: string): Promise<ProjectCollectionWithProjects> {
+    return this.post('/v3/project-collection/get', { collection_id: collectionId });
+  }
+
+  async projectCollectionList(
+    teamId: string,
+    opts?: { limit?: number; offset?: number },
+  ): Promise<ProjectCollectionListResult> {
+    return this.post('/v3/project-collection/list', { team_id: teamId, ...opts });
+  }
+
+  async projectCollectionUpdate(
+    collectionId: string,
+    patch: { name?: string; description?: string | null; visibility?: AssetVisibility },
+  ): Promise<ProjectCollectionDetail> {
+    return this.post('/v3/project-collection/update', { collection_id: collectionId, ...patch });
+  }
+
+  async projectCollectionDelete(collectionId: string): Promise<{ collection_id: string; deleted: boolean }> {
+    return this.post('/v3/project-collection/delete', { collection_id: collectionId });
+  }
+
+  async knowledgeProjectCreate(
+    teamId: string,
+    input: KnowledgeProjectCreateInput,
+    userId?: string,
+  ): Promise<KnowledgeProjectDetail> {
+    return this.post('/v3/project-collection/project/create', {
+      team_id: teamId,
+      name: input.name,
+      description: input.description,
+      repository_urls: input.repository_urls,
+      tags: input.tags,
+      visibility: input.visibility,
+      user_id: userId,
+    });
+  }
+
+  async knowledgeProjectGet(projectId: string): Promise<KnowledgeProjectWithBindings> {
+    return this.post('/v3/project-collection/project/get', { project_id: projectId });
+  }
+
+  async knowledgeProjectList(params: {
+    collectionId?: string;
+    teamId?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<KnowledgeProjectListResult> {
+    // collection_id 优先：Agent / 集合详情页无需知道 team_id。
+    const body = params.collectionId
+      ? { collection_id: params.collectionId }
+      : { team_id: params.teamId, limit: params.limit, offset: params.offset };
+    return this.post('/v3/project-collection/project/list', body);
+  }
+
+  async knowledgeProjectUpdate(
+    projectId: string,
+    patch: {
+      name?: string;
+      description?: string | null;
+      repository_urls?: string[];
+      tags?: string[];
+      visibility?: AssetVisibility;
+    },
+  ): Promise<KnowledgeProjectDetail> {
+    return this.post('/v3/project-collection/project/update', { project_id: projectId, ...patch });
+  }
+
+  async knowledgeProjectDelete(projectId: string): Promise<{ project_id: string; deleted: boolean }> {
+    return this.post('/v3/project-collection/project/delete', { project_id: projectId });
+  }
+
+  async projectCollectionBindProject(
+    teamId: string,
+    collectionId: string,
+    projectId: string,
+    position?: number,
+  ): Promise<ProjectBindResult> {
+    return this.post('/v3/project-collection/project/bind', {
+      team_id: teamId,
+      collection_id: collectionId,
+      project_id: projectId,
+      position,
+    });
+  }
+
+  async projectCollectionUnbindProject(
+    teamId: string,
+    collectionId: string,
+    projectId: string,
+  ): Promise<ProjectBindResult> {
+    return this.post('/v3/project-collection/project/unbind', {
+      team_id: teamId,
+      collection_id: collectionId,
+      project_id: projectId,
+    });
+  }
+
+  async projectCollectionBindAsset(
+    teamId: string,
+    projectId: string,
+    assetId: string,
+    assetType = 'wiki',
+  ): Promise<AssetBindResult> {
+    return this.post('/v3/project-collection/asset/bind', {
+      team_id: teamId,
+      project_id: projectId,
+      asset_id: assetId,
+      asset_type: assetType,
+    });
+  }
+
+  async projectCollectionUnbindAsset(
+    teamId: string,
+    projectId: string,
+    assetId: string,
+    assetType = 'wiki',
+  ): Promise<AssetBindResult> {
+    return this.post('/v3/project-collection/asset/unbind', {
+      team_id: teamId,
+      project_id: projectId,
+      asset_id: assetId,
+      asset_type: assetType,
+    });
+  }
+
+  /**
+   * 跨项目 Wiki 检索。不透传 concurrency —— 那是服务端安全阈值，不给前端调。
+   */
+  async projectCollectionWikiSearch(
+    collectionId: string,
+    input: CrossWikiSearchInput,
+  ): Promise<CrossWikiSearchResult> {
+    return this.post('/v3/project-collection/wiki/search', {
+      collection_id: collectionId,
+      query: input.query,
+      project_ids: input.project_ids,
+      limit: input.limit,
+      per_wiki_limit: input.per_wiki_limit,
+    });
   }
 }
