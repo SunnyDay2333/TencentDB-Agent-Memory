@@ -18,6 +18,7 @@ import { BuildQueue } from "./store/index.js";
 import {
   SqliteProjectCollectionStore,
   ProjectCollectionService,
+  ProjectCollectionSearchService,
   type IProjectCollectionStore,
 } from "./store/index.js";
 import {
@@ -70,6 +71,8 @@ export interface KnowledgeModule {
   collectionStore: IProjectCollectionStore;
   /** Composite-asset management service (CRUD + binding rules). */
   collectionService: ProjectCollectionService;
+  /** Cross-project wiki search over a collection (RRF fusion + partial failures). */
+  collectionSearchService: ProjectCollectionSearchService;
   instancePool: CodeGraphInstancePool;
   /** Per-instance LLM routing binding (proxy/byo), keyed by service_id. */
   llmBindingStore: ILlmBindingStore;
@@ -244,6 +247,14 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     },
   });
 
+  // Cross-project wiki search. Reuses the single-wiki engine once per bound wiki —
+  // indexes are never merged — and resolves readiness/tenancy through `store`.
+  const collectionSearchService = new ProjectCollectionSearchService({
+    collectionService,
+    assetStore: store,
+    searchWiki: (wikiId, query, limit) => wikiMgr.search(wikiId, query, limit),
+  });
+
   // Restart recovery: mark interrupted tasks as failed
   const interrupted = store.markInterruptedAsFailed();
   if (interrupted > 0) {
@@ -313,6 +324,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     store,
     collectionStore,
     collectionService,
+    collectionSearchService,
     instancePool,
     llmBindingStore,
     autoSyncScheduler,

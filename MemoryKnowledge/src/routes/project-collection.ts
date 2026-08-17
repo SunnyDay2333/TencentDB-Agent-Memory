@@ -4,6 +4,7 @@
  * Collection (5): create / get / list / update / delete
  * Project    (5): project/create / get / list / update / delete
  * Bindings   (4): project/bind / project/unbind / asset/bind / asset/unbind
+ * Query      (1): wiki/search — one call across every wiki in the collection
  *
  * All POST, unified ApiResponseEnvelope, mounted under `/v3/project-collection`
  * (the `/v3` prefix is applied once at server.ts, routes stay prefix-free).
@@ -19,7 +20,7 @@
 
 import { Hono } from "hono";
 
-import type { ProjectCollectionService } from "../store/index.js";
+import type { ProjectCollectionService, ProjectCollectionSearchService } from "../store/index.js";
 import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome } from "../store/index.js";
 import {
   extractIdFields,
@@ -32,7 +33,12 @@ import {
 
 export interface ProjectCollectionRouteDeps {
   collectionService: ProjectCollectionService;
+  /** Optional so management routes can be mounted without the query engine in tests. */
+  collectionSearchService?: ProjectCollectionSearchService;
 }
+
+const QUERY_MAX = 2000;
+const PROJECT_IDS_MAX = 200;
 
 const NAME_MAX = 200;
 const DESCRIPTION_MAX = 2000;
@@ -105,7 +111,67 @@ function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutc
 
 export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps): Hono {
   const app = new Hono();
-  const { collectionService } = deps;
+  const { collectionService, collectionSearchService } = deps;
+
+  // ═══════════════════ Cross-project wiki search ═══════════════════
+
+  /**
+   * One request → every wiki bound to the collection's projects (design §8.1).
+   *
+   * Success is returned even when nothing matched or some wikis were unavailable:
+   * an empty collection, a collection with no ready wiki, and a partially failing
+   * collection all produce a well-formed body with `failures` + `stats.partial`, so a
+   * Harness can tell "no evidence" apart from "could not look".
+   */
+  app.post("/wiki/search", async (c) => {
+    if (!collectionSearchService) {
+      return c.json(wrapError(503, "cross-project wiki search is not available"), 503);
+    }
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+
+    const collectionId = body.collection_id;
+    if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
+    const query = body.query;
+    if (typeof query !== "string" || !query.trim()) return c.json(wrapError(400, "query is required"), 400);
+    if (query.length > QUERY_MAX) return c.json(wrapError(400, `query exceeds ${QUERY_MAX} chars`), 400);
+
+    let projectIds: string[] | undefined;
+    if (body.project_ids !== undefined) {
+      if (!Array.isArray(body.project_ids)) return c.json(wrapError(400, "project_ids must be string[]"), 400);
+      if (body.project_ids.length > PROJECT_IDS_MAX) {
+        return c.json(wrapError(400, `project_ids exceeds max ${PROJECT_IDS_MAX}`), 400);
+      }
+      if (!body.project_ids.every((v): v is string => isValidIdSegment(v))) {
+        return c.json(wrapError(400, "project_ids must be valid project ids"), 400);
+      }
+      projectIds = body.project_ids;
+    }
+
+    // limit / per_wiki_limit / concurrency are clamped server-side; an out-of-range
+    // client value is corrected rather than rejected, but never trusted as-is.
+    const outcome = await collectionSearchService.search({
+      serviceId,
+      collectionId,
+      query,
+      projectIds,
+      limit: typeof body.limit === "number" ? body.limit : undefined,
+      perWikiLimit: typeof body.per_wiki_limit === "number" ? body.per_wiki_limit : undefined,
+      concurrency: typeof body.concurrency === "number" ? body.concurrency : undefined,
+    });
+
+    if (outcome.kind === "collection_not_found") {
+      return c.json(wrapError(404, "project collection not found"), 404);
+    }
+    if (outcome.kind === "invalid_project_ids") {
+      return c.json(
+        wrapError(400, `project_ids not in this collection: ${outcome.projectIds.join(", ")}`),
+        400,
+      );
+    }
+    return c.json(wrapOk(outcome.response));
+  });
 
   // ═══════════════════ Collection ═══════════════════
 

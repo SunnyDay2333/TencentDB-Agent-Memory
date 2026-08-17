@@ -5,26 +5,35 @@
  *   POST /tools/list — discover available tools for a knowledge resource
  *   POST /tools/call — execute a tool on a knowledge resource
  *
- * Tools are defined per resource type (wiki / code-graph). Management operations
- * (create/delete/ingest/sync) are NOT exposed — only read-only query tools.
+ * Tools are defined per resource type (wiki / code-graph / project-collection).
+ * Management operations (create/delete/ingest/sync/bind) are NOT exposed — only
+ * read-only query tools.
  *
  * Routes are defined WITHOUT /v3 prefix — prefix applied at server.ts mount level.
  */
 
 import { Hono } from "hono";
 
-import type { WikiService, CodeGraphService } from "../store/index.js";
+import type {
+  WikiService,
+  CodeGraphService,
+  ProjectCollectionService,
+  ProjectCollectionSearchService,
+} from "../store/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
-import { wrapOk, wrapError, isValidIdSegment } from "../api-helpers.js";
-import { isWikiId, isCodeGraphId } from "../store/ids.js";
+import { wrapOk, wrapError, isValidIdSegment, toKnowledgeProjectDetail } from "../api-helpers.js";
+import { isWikiId, isCodeGraphId, isProjectCollectionId } from "../store/ids.js";
 
 export interface ToolsRouteDeps {
   wikiService: WikiService;
   wikiMgr: WikiSourceManager;
   cgService: CodeGraphService;
   instancePool: CodeGraphInstancePool;
+  /** Optional: composite-asset tools are only exposed when both services are wired. */
+  collectionService?: ProjectCollectionService;
+  collectionSearchService?: ProjectCollectionSearchService;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -177,9 +186,40 @@ const CODE_GRAPH_TOOLS: HttpToolDef[] = [
   },
 ];
 
+/**
+ * Project-Collection tools (2) — read-only, cross-project.
+ *
+ * Deliberately NOT here: create/update/delete/bind/unbind. Those are control-plane
+ * operations; an Agent gets to read the composite asset, never to reshape it.
+ */
+const PROJECT_COLLECTION_TOOLS: HttpToolDef[] = [
+  {
+    name: "list_projects",
+    description: "列出该项目知识集（Project Collection）内的全部 Project 及其绑定的 Wiki 资产。",
+    params: {},
+  },
+  {
+    name: "search_wikis",
+    description:
+      "【跨项目首选】一次调用检索该知识集内所有 Project 的 Wiki，返回按 RRF 融合排名的证据，" +
+      "每条都带 project / wiki / 页面位置，可直接引用。不要为每个项目分别调用单 wiki 搜索。",
+    params: {
+      query: { type: "string", required: true, description: "自然语言问题或关键词" },
+      project_ids: {
+        type: "array",
+        required: false,
+        description: "可选：只检索这些 Project（必须属于本知识集）。省略表示全部。",
+      },
+      limit: { type: "integer", required: false, default: 20, description: "融合后全局结果数上限" },
+      per_wiki_limit: { type: "integer", required: false, default: 10, description: "每个 Wiki 的候选数" },
+    },
+  },
+];
+
 /** Agent read-only whitelist — management ops NOT included. */
 const WIKI_TOOL_NAMES = new Set(WIKI_TOOLS.map((t) => t.name));
 const CODE_GRAPH_TOOL_NAMES = new Set(CODE_GRAPH_TOOLS.map((t) => t.name));
+const PROJECT_COLLECTION_TOOL_NAMES = new Set(PROJECT_COLLECTION_TOOLS.map((t) => t.name));
 
 // ═══════════════════════════════════════════════════════════════════════
 //  Route Factory
@@ -187,7 +227,7 @@ const CODE_GRAPH_TOOL_NAMES = new Set(CODE_GRAPH_TOOLS.map((t) => t.name));
 
 export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
   const app = new Hono();
-  const { wikiService, wikiMgr, cgService, instancePool } = deps;
+  const { wikiService, wikiMgr, cgService, instancePool, collectionService, collectionSearchService } = deps;
 
   // ── POST /tools/list ──
 
@@ -202,13 +242,26 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
       return c.json(wrapError(400, "knowledge_id is required"), 400);
     }
 
-    let type: "wiki" | "code-graph";
+    let type: "wiki" | "code-graph" | "project-collection";
     let tools: HttpToolDef[];
     let name: string;
     let summary: string | null;
     let status: string;
 
-    if (isWikiId(knowledgeId)) {
+    if (isProjectCollectionId(knowledgeId)) {
+      if (!collectionService) {
+        return c.json(wrapError(404, "knowledge resource not found"), 404);
+      }
+      type = "project-collection";
+      tools = PROJECT_COLLECTION_TOOLS;
+      const row = collectionService.getCollection(serviceId, knowledgeId);
+      if (!row) return c.json(wrapError(404, "knowledge resource not found"), 404);
+      name = row.name;
+      summary = row.description ?? null;
+      // A collection has no build pipeline of its own — it is queryable as soon as it
+      // exists; per-wiki readiness surfaces as `failures` inside a search response.
+      status = "ready";
+    } else if (isWikiId(knowledgeId)) {
       type = "wiki";
       tools = WIKI_TOOLS;
       const row = wikiService.getById(serviceId, knowledgeId);
@@ -264,6 +317,28 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
     }
 
     const toolParams = params as Record<string, unknown>;
+
+    if (isProjectCollectionId(knowledgeId)) {
+      if (!collectionService || !collectionSearchService) {
+        return c.json(wrapError(404, "project collection not found"), 404);
+      }
+      // Whitelist check — management tools are not reachable from here at all.
+      if (!PROJECT_COLLECTION_TOOL_NAMES.has(toolName)) {
+        return c.json(wrapError(403, `unknown tool: '${toolName}' for project collection '${knowledgeId}'. Use tools/list to discover available tools.`), 403);
+      }
+
+      const row = collectionService.getCollection(serviceId, knowledgeId);
+      if (!row) return c.json(wrapError(404, "project collection not found"), 404);
+
+      return executeProjectCollectionTool(
+        serviceId,
+        toolName,
+        knowledgeId,
+        toolParams,
+        collectionService,
+        collectionSearchService,
+      );
+    }
 
     if (isWikiId(knowledgeId)) {
       // Whitelist check
@@ -365,6 +440,73 @@ async function executeWikiTool(
       }
       const result = wikiService.rawReadMany(serviceId, team_id, wiki_id, filenames as string[]);
       return Response.json(wrapOk({ items: result }));
+    }
+    default:
+      return Response.json(wrapError(403, `unknown tool: ${toolName}`), { status: 403 });
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+//  Project-Collection tool execution (read-only)
+// ═══════════════════════════════════════════════════════════════════════
+
+async function executeProjectCollectionTool(
+  serviceId: string,
+  toolName: string,
+  collectionId: string,
+  params: Record<string, unknown>,
+  collectionService: ProjectCollectionService,
+  searchService: ProjectCollectionSearchService,
+): Promise<Response> {
+  switch (toolName) {
+    case "list_projects": {
+      const projects = collectionService.listCollectionProjects(serviceId, collectionId);
+      return Response.json(
+        wrapOk({
+          collection_id: collectionId,
+          total: projects.length,
+          items: projects.map((p) => ({
+            ...toKnowledgeProjectDetail(p),
+            assets: (collectionService.listProjectAssets(serviceId, p.project_id) ?? []).map((a) => ({
+              asset_type: a.asset_type,
+              asset_id: a.asset_id,
+            })),
+          })),
+        }),
+      );
+    }
+    case "search_wikis": {
+      const query = params.query;
+      if (typeof query !== "string" || !query.trim()) {
+        return Response.json(wrapError(400, "query is required"), { status: 400 });
+      }
+      let projectIds: string[] | undefined;
+      if (params.project_ids !== undefined) {
+        if (!Array.isArray(params.project_ids) || !params.project_ids.every((v) => isValidIdSegment(v))) {
+          return Response.json(wrapError(400, "project_ids must be an array of project ids"), { status: 400 });
+        }
+        projectIds = params.project_ids as string[];
+      }
+
+      const outcome = await searchService.search({
+        serviceId,
+        collectionId,
+        query,
+        projectIds,
+        limit: typeof params.limit === "number" ? params.limit : undefined,
+        perWikiLimit: typeof params.per_wiki_limit === "number" ? params.per_wiki_limit : undefined,
+      });
+      if (outcome.kind === "collection_not_found") {
+        return Response.json(wrapError(404, "project collection not found"), { status: 404 });
+      }
+      if (outcome.kind === "invalid_project_ids") {
+        return Response.json(
+          wrapError(400, `project_ids not in this collection: ${outcome.projectIds.join(", ")}`),
+          { status: 400 },
+        );
+      }
+      // Structured JSON with explicit sources — the Harness summarises, not this service.
+      return Response.json(wrapOk(outcome.response));
     }
     default:
       return Response.json(wrapError(403, `unknown tool: ${toolName}`), { status: 403 });

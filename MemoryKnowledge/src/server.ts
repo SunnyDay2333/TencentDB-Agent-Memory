@@ -78,6 +78,7 @@ export function createApp() {
   // project-collection — composite knowledge asset management (pc- / proj-)
   api.route("/project-collection", createProjectCollectionRoutes({
     collectionService: knowledgeModule.collectionService,
+    collectionSearchService: knowledgeModule.collectionSearchService,
   }));
 
   // tools/list + tools/call — Agent self-discovery HTTP endpoints
@@ -86,6 +87,8 @@ export function createApp() {
     wikiMgr: knowledgeModule.wikiMgr,
     cgService: knowledgeModule.cgService,
     instancePool: knowledgeModule.instancePool,
+    collectionService: knowledgeModule.collectionService,
+    collectionSearchService: knowledgeModule.collectionSearchService,
   }));
 
   // internal/* — control-plane endpoints (TMC / operator). Per-instance LLM routing.

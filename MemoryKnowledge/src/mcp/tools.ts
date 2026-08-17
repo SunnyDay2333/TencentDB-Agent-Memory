@@ -1,13 +1,14 @@
 /**
- * MCP tool definitions — 12 query-class tools for LLM agents.
+ * MCP tool definitions — 14 query-class tools for LLM agents.
  *
  * Tools map to knowledge API query endpoints. Management operations
- * (create/delete/sync) are NOT exposed as MCP tools — those are control-plane
+ * (create/delete/sync/bind) are NOT exposed as MCP tools — those are control-plane
  * operations handled by the management UI.
  *
- * Code-Graph (8): code_search, code_explore, code_callers, code_callees,
- *                  code_impact, code_node, code_status, code_files
- * Wiki (4):        wiki_search, wiki_read, wiki_list, wiki_graph
+ * Code-Graph (8):         code_search, code_explore, code_callers, code_callees,
+ *                          code_impact, code_node, code_status, code_files
+ * Wiki (4):               wiki_search, wiki_read, wiki_list, wiki_graph
+ * Project Collection (2): project_collection_list_projects, project_collection_wiki_search
  */
 
 export interface McpToolDef {
@@ -219,5 +220,42 @@ export const MCP_TOOLS: McpToolDef[] = [
       required: ["wiki_id"],
     },
     endpoint: "/wiki/graph",
+  },
+
+  // ── Project Collection (2) — read-only, cross-project ──
+
+  {
+    name: "project_collection_list_projects",
+    description:
+      "List the projects inside a project collection, with the wiki assets bound to each. Use it to see what a collection covers before searching it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection_id: { type: "string", description: "The project collection ID (pc-...)" },
+      },
+      required: ["collection_id"],
+    },
+    endpoint: "/project-collection/project/list",
+  },
+  {
+    name: "project_collection_wiki_search",
+    description:
+      "Search EVERY wiki in a project collection in one call. Prefer this over looping wiki_search per project. Results are fused with Reciprocal Rank Fusion (raw BM25 scores from different wikis are not comparable), and each item carries project_id/project_name, the wiki id and the page location so every claim stays traceable. Wikis that are missing, not ready, or that error out are reported in `failures` while the rest of the results are still returned.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection_id: { type: "string", description: "The project collection ID (pc-...)" },
+        query: { type: "string", description: "Natural-language question or keywords" },
+        project_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional subset of projects to search. Each must belong to the collection. Omit to search all.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max fused results overall (default: 20)" },
+        per_wiki_limit: { type: "integer", minimum: 1, maximum: 50, description: "Candidates taken from each wiki (default: 10)" },
+      },
+      required: ["collection_id", "query"],
+    },
+    endpoint: "/project-collection/wiki/search",
   },
 ];

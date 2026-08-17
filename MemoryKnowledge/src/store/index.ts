@@ -70,6 +70,22 @@ export type {
   WikiEvidenceMetadata,
 } from "./evidence.js";
 
+export { RRF_K, fuseByRrf, rrfContribution } from "./rrf.js";
+export type { RankedCandidate, FusedResult } from "./rrf.js";
+
+export { ProjectCollectionSearchService } from "./project-collection-search.js";
+export type {
+  ProjectCollectionSearchOptions,
+  CrossWikiSearchParams,
+  CrossWikiSearchOutcome,
+  CrossWikiSearchResponse,
+  CrossWikiSearchStats,
+  ProjectGroup,
+  WikiFailure,
+  WikiFailureReason,
+  WikiSearchFn,
+} from "./project-collection-search.js";
+
 export { BuildQueue } from "./build-queue.js";
 export { SerialQueue } from "./serial-queue.js";
 
