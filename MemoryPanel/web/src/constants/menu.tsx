@@ -14,11 +14,13 @@ import {
   CodeIcon,
   ToolsIcon,
   ChatIcon,
+  AppIcon,
 } from 'tea-icons-react';
 
 export type PageId =
   | 'workbench_board'
   | 'wiki'
+  | 'project_collection'
   | 'code'
   | 'skills'
   | 'chat_memory'
@@ -45,6 +47,7 @@ export function usePageMeta(): Record<PageId, PageMeta> {
   return {
     workbench_board: { id: 'workbench_board', label: t('menu.workbench_board'), desc: t('menu.desc.workbench_board'), group: t('menu.group.workbench'), order: 0, affix: true },
     wiki:            { id: 'wiki',            label: t('menu.wiki'), desc: t('menu.desc.wiki'), group: t('menu.group.assets'), order: 2 },
+    project_collection: { id: 'project_collection', label: t('menu.project_collection'), desc: t('menu.desc.project_collection'), group: t('menu.group.assets'), order: 2.5 },
     code:            { id: 'code',            label: t('menu.code'), desc: t('menu.desc.code'), group: t('menu.group.assets'), order: 3 },
     skills:          { id: 'skills',          label: t('menu.skills'), desc: t('menu.desc.skills'), group: t('menu.group.assets'), order: 4 },
     chat_memory:     { id: 'chat_memory',     label: t('menu.chat_memory'), desc: t('menu.desc.chat_memory'), group: t('menu.group.assets'), order: 5 },
@@ -64,6 +67,7 @@ export const ITEM_ICON: Record<PageId, JSX.Element> = {
   team_agents: <UsergroupIcon size={16} />,
   api_keys: <LockOnIcon size={16} />,
   wiki: <BooksIcon size={16} />,
+  project_collection: <AppIcon size={16} />,
   code: <CodeIcon size={16} />,
   skills: <ToolsIcon size={16} />,
   chat_memory: <ChatIcon size={16} />,

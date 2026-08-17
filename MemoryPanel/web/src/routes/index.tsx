@@ -8,6 +8,7 @@ import { createHashRouter, type RouteObject } from 'react-router-dom';
 import { ConsoleLayout } from '@/layouts/ConsoleLayout';
 import { WorkbenchPage } from '@/pages/workbench/WorkbenchPage';
 import { WikiPage } from '@/pages/wiki/WikiPage';
+import { CollectionsPage } from '@/pages/collections/CollectionsPage';
 import { CodePage } from '@/pages/code/CodePage';
 import { SkillsPage } from '@/pages/skills/SkillsPage';
 import { ChatMemoryPage } from '@/pages/memory/ChatMemoryPage';
@@ -22,6 +23,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <WorkbenchPage /> },
       { path: 'wiki', element: <WikiPage /> },
+      { path: 'collections', element: <CollectionsPage /> },
       { path: 'code', element: <CodePage /> },
       { path: 'skills', element: <SkillsPage /> },
       { path: 'memory', element: <ChatMemoryPage /> },

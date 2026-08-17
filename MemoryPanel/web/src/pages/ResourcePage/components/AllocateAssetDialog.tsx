@@ -12,7 +12,7 @@ import { Alert, Button, Form, Modal, Select, Tag } from 'tea-component';
 import { tea } from '@/lib/tea-bridge';
 import './allocate-dialog.css';
 
-export type AllocateAssetType = 'skill' | 'llm_wiki' | 'code_graph' | 'chat_memory';
+export type AllocateAssetType = 'skill' | 'llm_wiki' | 'code_graph' | 'chat_memory' | 'project_collection';
 
 export default function AllocateAssetDialog(props: {
   assetType: AllocateAssetType;
@@ -32,6 +32,7 @@ export default function AllocateAssetDialog(props: {
     llm_wiki: t('allocAsset.wiki'),
     code_graph: t('allocAsset.codeGraph'),
     chat_memory: t('allocAsset.memory'),
+    project_collection: t('allocAsset.projectCollection'),
   };
   const typeLabel = typeLabelMap[props.assetType];
 

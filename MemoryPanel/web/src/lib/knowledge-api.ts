@@ -235,7 +235,7 @@ async function listTeamAssets(path: string, teamId: string): Promise<KnowledgeAs
 
 export interface KnowledgeFixedItem {
   knowledge_id: string;
-  asset_type: 'llm_wiki' | 'code_graph';
+  asset_type: 'llm_wiki' | 'code_graph' | 'project_collection';
   name: string;
   description?: string | null;
   status: string;
@@ -284,6 +284,106 @@ export function wikiProgressPercent(status: WikiDetail['status'], internalStatus
     return 40;
   }
   return 0;
+}
+
+
+// ========================= Project Collection（项目知识集） =========================
+
+export type AssetVisibility = 'private' | 'team' | 'restricted' | 'agent' | 'task';
+
+export interface ProjectCollectionDetail {
+  collection_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  summary: string | null;
+  owner_user_id: string | null;
+  visibility: AssetVisibility;
+  service_url: string | null;
+  status: 'ready';
+  type: 'project-collection';
+  created_at: string;
+  updated_at: string;
+  /** 团队资产列表补充字段（team-assets join KS 时给出）。 */
+  project_count?: number;
+  meta_status?: string;
+  ks_missing?: boolean;
+}
+
+export interface KnowledgeProjectDetail {
+  project_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  repository_urls: string[];
+  tags: string[];
+  owner_user_id: string | null;
+  visibility: AssetVisibility;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectAssetBinding {
+  asset_type: 'wiki' | 'code_graph';
+  asset_id: string;
+  created_at: string;
+}
+
+export interface KnowledgeProjectWithBindings extends KnowledgeProjectDetail {
+  assets: ProjectAssetBinding[];
+  collection_ids: string[];
+}
+
+export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
+  project_count: number;
+  projects: KnowledgeProjectDetail[];
+}
+
+/** 一条可追溯证据。`raw_score` 仅供诊断，跨 Wiki 排序只能用 `fusion_score`。 */
+export interface KnowledgeEvidence {
+  project_id: string;
+  project_name: string;
+  source_type: 'wiki' | 'code';
+  asset_id: string;
+  title: string;
+  location: string;
+  snippet: string;
+  local_rank: number;
+  raw_score: number | null;
+  fusion_score: number;
+  metadata: Record<string, unknown> & { wiki_id?: string; wiki_name?: string; page_ref?: string };
+}
+
+export interface CrossWikiSearchResult {
+  collection: { collection_id: string; name: string };
+  query: string;
+  results: KnowledgeEvidence[];
+  groups: Array<{
+    project_id: string;
+    project_name: string;
+    result_count: number;
+    result_indexes: number[];
+  }>;
+  failures: Array<{
+    project_id: string;
+    project_name: string;
+    asset_id: string;
+    reason: 'not_found' | 'not_ready' | 'error';
+    message?: string;
+    status?: string;
+  }>;
+  stats: {
+    project_count: number;
+    wiki_binding_count: number;
+    unique_wiki_count: number;
+    wiki_count: number;
+    searched_wiki_count: number;
+    failed_wiki_count: number;
+    attribution_failure_count: number;
+    candidate_count: number;
+    returned_count: number;
+    partial: boolean;
+  };
 }
 
 export const knowledgeApi = {
@@ -480,6 +580,146 @@ export const knowledgeApi = {
     agentFixed: async (agentId: string): Promise<KnowledgeFixedItem[]> => {
       const items = await listAgentFixedKnowledge(agentId);
       return items.filter((it) => it.asset_type === 'code_graph');
+    },
+  },
+
+  // ---- Project Collection（项目知识集） ----
+
+  projectCollection: {
+    /** 团队集合池（meta list-accessible join KS）。 */
+    teamAssets: async (teamId: string): Promise<ProjectCollectionDetail[]> => {
+      const items = await listTeamAssets('/project-collection/team-assets', teamId);
+      return items.map((it: any) => ({
+        collection_id: it.knowledge_id,
+        team_id: it.team_id ?? teamId,
+        name: it.name,
+        description: it.description ?? null,
+        summary: it.summary ?? it.description ?? null,
+        owner_user_id: it.owner_user_id ?? null,
+        visibility: (it.visibility ?? 'team') as AssetVisibility,
+        service_url: it.service_url ?? null,
+        status: 'ready' as const,
+        type: 'project-collection' as const,
+        created_at: it.created_at ?? '',
+        updated_at: it.updated_at ?? '',
+        project_count: it.project_count,
+        meta_status: it.meta_status,
+        ks_missing: it.ks_missing,
+      }));
+    },
+
+    create: (
+      teamId: string,
+      input: { name: string; description?: string | null; visibility?: AssetVisibility },
+    ): Promise<ProjectCollectionDetail> =>
+      panelPost('/project-collection/create', { team_id: teamId, ...input }),
+
+    get: (collectionId: string): Promise<ProjectCollectionWithProjects> =>
+      panelPost('/project-collection/get', { collection_id: collectionId }),
+
+    update: (
+      collectionId: string,
+      patch: { name?: string; description?: string | null; visibility?: AssetVisibility },
+    ): Promise<ProjectCollectionDetail> =>
+      panelPost('/project-collection/update', { collection_id: collectionId, ...patch }),
+
+    delete: (collectionId: string): Promise<{ collection_id: string; deleted: boolean }> =>
+      panelPost('/project-collection/delete', { collection_id: collectionId }),
+
+    /** 跨项目 Wiki 检索。concurrency 是服务端安全阈值，前端不暴露。 */
+    search: (
+      collectionId: string,
+      input: { query: string; project_ids?: string[]; limit?: number; per_wiki_limit?: number },
+    ): Promise<CrossWikiSearchResult> =>
+      panelPost('/project-collection/wiki/search', { collection_id: collectionId, ...input }),
+
+    // ---- Project ----
+
+    projectList: async (params: { collectionId?: string; teamId?: string }): Promise<KnowledgeProjectDetail[]> => {
+      const body = params.collectionId
+        ? { collection_id: params.collectionId }
+        : { team_id: params.teamId, limit: 500 };
+      const d = await panelPost<{ items: KnowledgeProjectDetail[]; total: number }>(
+        '/project-collection/project/list',
+        body,
+      );
+      return d.items ?? [];
+    },
+
+    projectGet: (projectId: string): Promise<KnowledgeProjectWithBindings> =>
+      panelPost('/project-collection/project/get', { project_id: projectId }),
+
+    projectCreate: (
+      teamId: string,
+      input: {
+        name: string;
+        description?: string | null;
+        repository_urls?: string[];
+        tags?: string[];
+        visibility?: AssetVisibility;
+      },
+    ): Promise<KnowledgeProjectDetail> =>
+      panelPost('/project-collection/project/create', { team_id: teamId, ...input }),
+
+    projectUpdate: (
+      teamId: string,
+      projectId: string,
+      patch: {
+        name?: string;
+        description?: string | null;
+        repository_urls?: string[];
+        tags?: string[];
+        visibility?: AssetVisibility;
+      },
+    ): Promise<KnowledgeProjectDetail> =>
+      panelPost('/project-collection/project/update', { team_id: teamId, project_id: projectId, ...patch }),
+
+    projectDelete: (teamId: string, projectId: string): Promise<void> =>
+      panelPost('/project-collection/project/delete', { team_id: teamId, project_id: projectId }),
+
+    // ---- 绑定 ----
+
+    bindProject: (teamId: string, collectionId: string, projectId: string): Promise<void> =>
+      panelPost('/project-collection/project/bind', {
+        team_id: teamId,
+        collection_id: collectionId,
+        project_id: projectId,
+      }),
+
+    unbindProject: (teamId: string, collectionId: string, projectId: string): Promise<void> =>
+      panelPost('/project-collection/project/unbind', {
+        team_id: teamId,
+        collection_id: collectionId,
+        project_id: projectId,
+      }),
+
+    bindWiki: (teamId: string, projectId: string, wikiId: string): Promise<void> =>
+      panelPost('/project-collection/asset/bind', {
+        team_id: teamId,
+        project_id: projectId,
+        asset_id: wikiId,
+        asset_type: 'wiki',
+      }),
+
+    unbindWiki: (teamId: string, projectId: string, wikiId: string): Promise<void> =>
+      panelPost('/project-collection/asset/unbind', {
+        team_id: teamId,
+        project_id: projectId,
+        asset_id: wikiId,
+        asset_type: 'wiki',
+      }),
+
+    // ---- Agent 分配（复用通用 knowledge allocate/unbind）----
+
+    allocate: (teamId: string, collectionId: string, agentId: string): Promise<void> =>
+      allocateKnowledge(teamId, collectionId, agentId),
+
+    unbindAgent: (collectionId: string, agentId: string): Promise<void> =>
+      unbindKnowledge(collectionId, agentId),
+
+    agentFixed: async (agentId: string): Promise<KnowledgeFixedItem[]> => {
+      const items = await listAgentFixedKnowledge(agentId);
+      return items.filter((it) => it.asset_type === 'project_collection');
     },
   },
 
