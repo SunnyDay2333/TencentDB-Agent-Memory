@@ -107,6 +107,15 @@ skill:
   endpoint: "http://memory-core:8420"
   serviceToken: "${MEMORY_CORE_GATEWAY_API_KEY}"
 
+# Agent 固定知识资产（Wiki / CodeGraph / Project Collection）从 Core 元数据
+# 解析，再把 Knowledge Hub 的 tools/list + tools/call 用法注入 system prompt。
+knowledge:
+  enabled: true
+  endpoint: "http://memory-core:8420"
+  serviceToken: "${MEMORY_CORE_GATEWAY_API_KEY}"
+  serviceId: default
+  timeoutMs: 5000
+
 auth:
   enabled: $(bool $PROXY_ENABLE_AUTH)
   url: "http://memory-core:8420"

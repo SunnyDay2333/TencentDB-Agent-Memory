@@ -100,6 +100,10 @@ export async function prewarmAll(
 ): Promise<PrewarmResult> {
   const startedAt = Date.now();
   const sessionId = input.sessionInfo.session_id;
+  // SessionInfo is the authoritative tenant identity and all handler paths
+  // already restore its space_id. Keep accepting the legacy top-level field,
+  // but do not write cache rows into the empty tenant when callers omit it.
+  const spaceId = input.spaceId ?? input.sessionInfo.space_id ?? "";
   const totalBudget = opts.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
   const cachedHookIds: string[] = [];
   const skipped: Array<{ hookId: string; reason: string }> = [];
@@ -125,7 +129,7 @@ export async function prewarmAll(
   // 阻断后续 prewarm,符合 "prewarm 是 best-effort" 的整体语义。
   if (opts.clearBefore) {
     try {
-      repo.clearBySession(input.spaceId ?? "", input.userId, input.agentSource, sessionId);
+      repo.clearBySession(spaceId, input.userId, input.agentSource, sessionId);
       console.log(
         `[hook-cache] prewarm session=${sessionId}: clearBefore=true, cleared existing entries`,
       );
@@ -201,7 +205,7 @@ export async function prewarmAll(
   }
 
   if (okEntries.length > 0) {
-    repo.putMany(input.spaceId ?? "", input.userId, input.agentSource, sessionId, okEntries);
+    repo.putMany(spaceId, input.userId, input.agentSource, sessionId, okEntries);
   }
 
   const durationMs = Date.now() - startedAt;

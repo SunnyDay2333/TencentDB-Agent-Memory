@@ -706,8 +706,8 @@ export async function handleChatCompletions(
   // ── dsh (deepseek-harness) CLI headless / no-preset bypass ──────────────
   // dsh 客户端在 headless bundle 或未挂 ask-user preset 时,body.tools 里
   // 不含 `ask_user_question` 工具。proxy 塞 fake `ask_user_question` tool_call
-  // 会被 dsh agent-loop 校验为 unknown tool 直接抛错。此时直接 bypass
-  // session-init 而非弹 form —— 没 UI 场景强弹表单没意义。
+  // 会被 dsh agent-loop 校验为 unknown tool 直接抛错。此时跳过交互式
+  // session-init form；后面仍会尝试用受校验的 headless identity 注入资产。
   //
   // 判定:agentSource=dsh 且 body.tools 非空且不含 ask_user_question。
   // (tools 空数组表示纯对话/aux,不用兜底;tools 里就有 ask_user_question 说明
@@ -722,7 +722,7 @@ export async function handleChatCompletions(
     });
   })();
   if (_dshHeadless) {
-    console.log(`[request-classify] session=${sessionKey} agent=dsh headless/no-preset (no ask_user_question tool) → bypass session-init, direct passthrough`);
+    console.log(`[request-classify] session=${sessionKey} agent=dsh headless/no-preset (no ask_user_question tool) → skip interactive session-init`);
   }
 
   // ── Session Init (before injection pipeline) ─────────────────────────────
@@ -731,6 +731,88 @@ export async function handleChatCompletions(
   let injectedSkipped = !conversationId || isAuxiliary || _dshHeadless;
   let sessionJustRegistered = false;
   console.log(`[injection-debug] conversationId=${conversationId} sessionKey=${sessionKey} userId=${userId} agentSource=${agentSource} kind=${_requestKind} dshHeadless=${_dshHeadless} sessionInitEnabled=${config.sessionInit?.enabled} injectionEnabled=${config.injection?.enabled} injectors=${JSON.stringify(config.injection?.injectors)} injectedSkipped=${injectedSkipped} spaceId=${spaceId}`);
+
+  // DSH headless has no UI tool with which to answer the normal session-init
+  // forms. Resolve its identity non-interactively, but only after validating
+  // IDs against the authenticated user's metadata. Without explicit headers,
+  // auto-selection is deliberately limited to one team + one owned Agent.
+  if (_dshHeadless && conversationId && !isAuxiliary) {
+    try {
+      const { getMetadataClient } = await import("./meta/client.js");
+      const { resolveDshHeadlessIdentity } = await import("./session/dsh/headless-identity.js");
+      const kernelUserKey = apiKey || config.tdai?.apiKey || "";
+      const metadataClient = getMetadataClient(config.coreSkill, spaceId, kernelUserKey);
+      const headerCfg = config.sessionInit?.headerAutoSelect;
+      const resolved = await resolveDshHeadlessIdentity({
+        metadataClient,
+        headers: lcHeaders,
+        userId,
+        userKey: apiKey || undefined,
+        sessionId: sessionKey,
+        spaceId,
+        teamHeader: headerCfg?.teamHeader,
+        agentHeader: headerCfg?.agentHeader,
+        taskHeader: headerCfg?.taskHeader,
+      });
+
+      if (!resolved.resolved) {
+        console.warn(`[dsh-headless] session=${sessionKey} identity unresolved: ${resolved.reason}; knowledge injection skipped`);
+      } else {
+        sessionInfo = resolved.value.sessionInfo as unknown as Record<string, unknown>;
+        injectedSkipped = false;
+        // Persist the synthetic initialized session before prewarm. Hook-cache
+        // rows reference the session table, so omitting this step makes every
+        // cache write fail its foreign-key check and repeats all hooks per turn.
+        const { getSessionStore } = await import("./session/index.js");
+        const store = getSessionStore();
+        const compositeKey = `${agentSource}:${sessionKey}`;
+        store.bind(compositeKey, { userId, agentSource, sessionId: sessionKey, spaceId });
+        await store.set(compositeKey, {
+          status: "initialized",
+          keyId: compositeKey,
+          startedAt: Date.now(),
+          attemptCount: 0,
+          sessionInfo: resolved.value.sessionInfo,
+          agentDetail: resolved.value.agentDetail,
+          taskDetail: resolved.value.taskDetail,
+          bypassed: false,
+        });
+        try {
+          const { fetchAssetCapabilities } = await import("./tdai/capabilities.js");
+          assetCapabilities = await fetchAssetCapabilities({
+            endpoint: config.tdai.endpoint,
+            apiKey: config.tdai.apiKey,
+            serviceId: config.tdai.serviceId,
+            serviceIdOverride: spaceId,
+            userId,
+            userKey: apiKey || null,
+            timeoutMs: config.tdai.memory.timeoutMs,
+          });
+        } catch (err) {
+          console.warn(`[dsh-headless] capability resolution failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+
+        if (config.injection?.enabled && (config.injection.injectors?.length ?? 0) > 0) {
+          const { prewarmFromConfig } = await import("./injection/index.js");
+          await prewarmFromConfig(config, {
+            keyId: sessionKey,
+            userId,
+            agentSource,
+            spaceId,
+            sessionInfo: resolved.value.sessionInfo,
+            agentDetail: resolved.value.agentDetail,
+            taskDetail: resolved.value.taskDetail,
+            assetCapabilities,
+            callerUserKey: apiKey || undefined,
+          });
+        }
+        console.log(`[dsh-headless] session=${sessionKey} identity=${resolved.value.source} team=${resolved.value.sessionInfo.team_id} agent=${resolved.value.sessionInfo.agent_id} injection enabled`);
+      }
+    } catch (err) {
+      console.error(`[dsh-headless] identity resolution failed: ${err instanceof Error ? err.message : String(err)}; knowledge injection skipped`);
+    }
+  }
+
   if (config.sessionInit?.enabled && conversationId && !isAuxiliary && !_dshHeadless) {
     try {
       const { getSessionStore, handleSessionInit, parsePresetIdentity } = await import("./session/index.js");
