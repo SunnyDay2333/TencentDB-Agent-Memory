@@ -450,7 +450,11 @@ export interface MemoryContentClearResult {
   profilesDeleted: number;
 }
 
-export type KnowledgeType = "wiki" | "code-graph";
+/**
+ * Knowledge entity 类型。`project-collection` 对应 meta 侧的
+ * `asset_type = project_collection`（连字符 / 下划线是两层各自的既有约定）。
+ */
+export type KnowledgeType = "wiki" | "code-graph" | "project-collection";
 
 export interface KnowledgeEntity {
   knowledge_id: string;

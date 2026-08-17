@@ -13,7 +13,7 @@ export type { KnowledgeEntity, KnowledgeType, KnowledgeListResult } from "../cor
 
 // ── Schemas ──
 
-export const knowledgeTypeSchema = z.enum(["wiki", "code-graph"]);
+export const knowledgeTypeSchema = z.enum(["wiki", "code-graph", "project-collection"]);
 
 export const knowledgeCreateRequestSchema = z.object({
   knowledge_id: z.string().min(1),

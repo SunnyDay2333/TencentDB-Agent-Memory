@@ -11,6 +11,8 @@ export const EXTERNAL_ASSET_ID_PREFIX: Record<AssetType, string> = {
   llm_wiki: "wiki",
   code_graph: "cg",
   chat_memory: "mem",
+  // 与 Knowledge Service 的 collection_id 前缀一致：asset_id == collection_id。
+  project_collection: "pc",
 };
 
 /** 生成符合规范的外部资产 ID，如 `skl-a3b9c1f2`。 */

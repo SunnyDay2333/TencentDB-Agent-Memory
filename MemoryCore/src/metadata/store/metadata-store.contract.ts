@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { DuplicateUserKeyError, type IMetadataStore } from "./interface.js";
-import type { CreateUserInput, CreateTeamInput } from "../types.js";
+import type { AssetType, CreateUserInput, CreateTeamInput } from "../types.js";
 import { DEFAULT_PAGINATION } from "../pagination.js";
 import { newExternalAssetId } from "../utils/external-asset-id.js";
 import { buildChatMemoryAssetId } from "../utils/chat-memory-asset.js";
@@ -28,7 +28,7 @@ function teamInput(ownerId: string, over: Partial<CreateTeamInput> = {}): Create
   return { name: "Team", owner_user_id: ownerId, ...over };
 }
 
-function newAssetId(assetType: "skill" | "llm_wiki" | "code_graph" | "chat_memory" = "skill"): string {
+function newAssetId(assetType: AssetType = "skill"): string {
   return newExternalAssetId(assetType);
 }
 
