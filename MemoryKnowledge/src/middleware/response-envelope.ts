@@ -38,14 +38,20 @@ export function accessLog(): MiddlewareHandler {
     c.set("requestId", requestId);
 
     // 缓存 request body（body 只能读一次，失败时用于日志）
-    // Hono 的 bodyCache 期望 Promise（c.req.json()/text() 会对缓存值调 .then()）
+    // Hono 的 bodyCache 运行时按 Promise 消费（#cachedBody 对缓存值调 .then()），
+    // 但 hono ≥4.13 的 BodyCache 类型声明写成了同步值。运行时契约以 Promise 为准，
+    // 故按 Promise 写入并在此处做类型断言，不改变任何运行时行为。
     let reqBody: unknown = undefined;
     if (c.req.method === 'POST' || c.req.method === 'PUT') {
       try {
         const raw = await c.req.text();
         reqBody = raw ? JSON.parse(raw) : undefined;
-        c.req.bodyCache.text = Promise.resolve(raw);
-        if (reqBody) c.req.bodyCache.json = Promise.resolve(reqBody);
+        const bodyCache = c.req.bodyCache as unknown as {
+          text?: Promise<string>;
+          json?: Promise<unknown>;
+        };
+        bodyCache.text = Promise.resolve(raw);
+        if (reqBody) bodyCache.json = Promise.resolve(reqBody);
       } catch {
         // 非 JSON body，忽略
       }
