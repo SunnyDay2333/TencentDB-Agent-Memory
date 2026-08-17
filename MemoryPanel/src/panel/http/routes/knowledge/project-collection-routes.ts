@@ -68,12 +68,12 @@ async function syncKnowledgeEntity(
     team_id: string;
     user_id: string;
   },
-): Promise<void> {
+): Promise<boolean> {
   if (!entity.service_url) {
     deps.logger.warn('[project-collection] skip knowledge entity: KS returned no service_url', {
       knowledge_id: entity.knowledge_id,
     });
-    return;
+    return false;
   }
   const cred = toKernelCredentials(
     ctx,
@@ -90,26 +90,34 @@ async function syncKnowledgeEntity(
     user_id: entity.user_id,
   };
   try {
-    await deps.kernelHttp.postEnvelope('/v3/knowledge/create', payload, cred);
-  } catch {
-    // 已存在 → 改用 update 补齐渲染字段（create 幂等性由内核决定，这里兜底）。
-    try {
-      await deps.kernelHttp.postEnvelope(
-        '/v3/knowledge/update',
-        {
-          knowledge_id: entity.knowledge_id,
-          name: entity.name,
-          summary: entity.summary ?? '',
-          service_url: entity.service_url,
-        },
-        cred,
-      );
-    } catch {
-      deps.logger.warn('[project-collection] knowledge entity sync failed', {
+    const createEnv = await deps.kernelHttp.postEnvelope('/v3/knowledge/create', payload, cred);
+    if (createEnv.code === 0) return true;
+
+    // create 在当前 Core 是 upsert，但兼容只允许显式 update 的旧实现。注意
+    // postEnvelope 会把 HTTP/业务错误包装成 envelope，因此必须检查 code，不能
+    // 依赖 catch。
+    const updateEnv = await deps.kernelHttp.postEnvelope(
+      '/v3/knowledge/update',
+      {
         knowledge_id: entity.knowledge_id,
-      });
-    }
+        name: entity.name,
+        summary: entity.summary ?? '',
+        service_url: entity.service_url,
+      },
+      cred,
+    );
+    if (updateEnv.code === 0) return true;
+    deps.logger.warn('[project-collection] knowledge entity sync failed', {
+      knowledge_id: entity.knowledge_id,
+      create_code: createEnv.code,
+      update_code: updateEnv.code,
+    });
+  } catch {
+    deps.logger.warn('[project-collection] knowledge entity sync transport failed', {
+      knowledge_id: entity.knowledge_id,
+    });
   }
+  return false;
 }
 
 export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): void {
@@ -157,7 +165,7 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
     });
     if (!reg.ok) return respondEnvelope(c, reg.env); // 用户重试，KS create 幂等自愈
 
-    await syncKnowledgeEntity(deps, ctx, {
+    const entitySynced = await syncKnowledgeEntity(deps, ctx, {
       knowledge_id: detail.collection_id,
       service_url: detail.service_url,
       name: detail.name,
@@ -165,6 +173,7 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
       team_id: teamId,
       user_id: gate.userId,
     });
+    if (!entitySynced) return respondControlError(c, 502, 'KNOWLEDGE_ENTITY_SYNC_FAILED');
 
     return respondEnvelope(c, okEnvelope(c, detail));
   });
@@ -221,21 +230,19 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
       const detail = await kc.projectCollectionUpdate(collectionId, patch);
 
       // meta_asset 与 entity_knowledge 跟随更新，否则团队列表 / Agent 注入会看到旧值。
-      try {
-        await deps.metaKernel.invoke(
-          'asset/update',
-          {
-            asset_id: collectionId,
-            ...(patch.name ? { name: detail.name } : {}),
-            ...(patch.description !== undefined ? { description: detail.description ?? '' } : {}),
-            ...(patch.visibility ? { visibility: patch.visibility } : {}),
-          },
-          ctx,
-        );
-      } catch {
-        /* best-effort：KS 已是真值，管控端下次 update 自愈 */
-      }
-      await syncKnowledgeEntity(deps, ctx, {
+      const assetEnv = await deps.metaKernel.invoke(
+        'asset/update',
+        {
+          asset_id: collectionId,
+          ...(patch.name ? { name: detail.name } : {}),
+          ...(patch.description !== undefined ? { description: detail.description ?? '' } : {}),
+          ...(patch.visibility ? { visibility: patch.visibility } : {}),
+        },
+        ctx,
+      );
+      if (assetEnv.code !== 0) throw new Error('META_ASSET_SYNC_FAILED');
+
+      const entitySynced = await syncKnowledgeEntity(deps, ctx, {
         knowledge_id: detail.collection_id,
         service_url: detail.service_url,
         name: detail.name,
@@ -243,6 +250,7 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
         team_id: detail.team_id,
         user_id: gate.userId,
       });
+      if (!entitySynced) throw new Error('KNOWLEDGE_ENTITY_SYNC_FAILED');
       return detail;
     });
   });
@@ -260,7 +268,8 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
     return runKs(c, async () => {
       const result = await kc.projectCollectionDelete(collectionId);
-      await deleteKnowledgeCascade(deps, ctx, [collectionId]);
+      const cascadeDeleted = await deleteKnowledgeCascade(deps, ctx, [collectionId]);
+      if (!cascadeDeleted) throw new Error('KNOWLEDGE_CASCADE_DELETE_FAILED');
       return result;
     });
   });
@@ -355,10 +364,17 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
     if (visibility === 'invalid') return respondControlError(c, 400, 'INVALID_VISIBILITY');
     const teamId = str(body, 'team_id');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    const gate = await requireTeamMember(deps, c, ctx, teamId);
+    const kc = deps.knowledgeClientFactory(ctx.instanceId);
+    let detail;
+    try {
+      detail = await kc.knowledgeProjectGet(projectId);
+    } catch (err) {
+      return runKs(c, () => Promise.reject(err));
+    }
+    if (detail.team_id !== teamId) return respondControlError(c, 404, 'PROJECT_NOT_FOUND');
+    const gate = await requireTeamMember(deps, c, ctx, detail.team_id);
     if ('error' in gate) return gate.error;
 
-    const kc = deps.knowledgeClientFactory(ctx.instanceId);
     return runKs(c, () => {
       const patch: {
         name?: string;
@@ -387,9 +403,16 @@ export function registerProjectCollectionRoutes(api: Hono, deps: PanelDeps): voi
     if (!projectId) return respondControlError(c, 400, 'MISSING_PROJECT_ID');
     if (!PROJECT_ID_RE.test(projectId)) return respondControlError(c, 400, 'INVALID_PROJECT_ID');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    const gate = await requireTeamMember(deps, c, ctx, teamId);
-    if ('error' in gate) return gate.error;
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
+    let detail;
+    try {
+      detail = await kc.knowledgeProjectGet(projectId);
+    } catch (err) {
+      return runKs(c, () => Promise.reject(err));
+    }
+    if (detail.team_id !== teamId) return respondControlError(c, 404, 'PROJECT_NOT_FOUND');
+    const gate = await requireTeamMember(deps, c, ctx, detail.team_id);
+    if ('error' in gate) return gate.error;
     return runKs(c, () => kc.knowledgeProjectDelete(projectId));
   });
 

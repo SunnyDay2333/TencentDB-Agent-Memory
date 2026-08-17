@@ -813,6 +813,12 @@ paths:
                             properties:
                               project_count:
                                 type: integer
+                              wiki_binding_count:
+                                type: integer
+                                description: Number of Project-Wiki binding rows in the collection.
+                              unique_wiki_count:
+                                type: integer
+                                description: Number of distinct Wiki assets in the collection.
                               projects:
                                 type: array
                                 items:

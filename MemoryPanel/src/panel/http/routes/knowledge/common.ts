@@ -206,12 +206,13 @@ export async function deleteKnowledgeDetail(
   deps: PanelDeps,
   ctx: MetaCallContext,
   ids: string[],
-): Promise<void> {
+): Promise<boolean> {
   try {
     const cred = toKernelCredentials(ctx, { timeoutMs: deps.config.metadataRemoteTimeoutMs }, { omitUserKey: true });
-    await deps.kernelHttp.postEnvelope('/v3/knowledge/delete', { knowledge_ids: ids }, cred);
+    const env = await deps.kernelHttp.postEnvelope('/v3/knowledge/delete', { knowledge_ids: ids }, cred);
+    return env.code === 0;
   } catch {
-    /* best-effort */
+    return false;
   }
 }
 
@@ -221,11 +222,12 @@ export async function deleteKnowledgeAssets(
   deps: PanelDeps,
   ctx: MetaCallContext,
   ids: string[],
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await deps.metaKernel.invoke('asset/delete', { asset_ids: ids }, ctx);
+    const env = await deps.metaKernel.invoke('asset/delete', { asset_ids: ids }, ctx);
+    return env.code === 0;
   } catch {
-    /* best-effort */
+    return false;
   }
 }
 
@@ -235,9 +237,10 @@ export async function deleteKnowledgeCascade(
   deps: PanelDeps,
   ctx: MetaCallContext,
   ids: string[],
-): Promise<void> {
-  await deleteKnowledgeDetail(deps, ctx, ids);
-  await deleteKnowledgeAssets(deps, ctx, ids);
+): Promise<boolean> {
+  const detailDeleted = await deleteKnowledgeDetail(deps, ctx, ids);
+  const assetsDeleted = await deleteKnowledgeAssets(deps, ctx, ids);
+  return detailDeleted && assetsDeleted;
 }
 
 // ── meta list 分页 + 鉴权 + KS join ─────────────────────────────
@@ -376,6 +379,9 @@ export interface KnowledgeAssetListItem {
   stats?: { files: number; nodes: number; edges: number } | null;
   /** project_collection 专有：集合内 Project 数量。 */
   project_count?: number;
+  /** project_collection 专有：Project-Wiki 绑定数与去重后的 Wiki 数。 */
+  wiki_binding_count?: number;
+  unique_wiki_count?: number;
   /** project_collection 专有：工具自发现基址。 */
   service_url?: string | null;
   created_at?: string;
@@ -413,6 +419,8 @@ async function joinCollectionKs(
       status: ks.status,
       team_id: ks.team_id,
       project_count: ks.project_count,
+      wiki_binding_count: ks.wiki_binding_count,
+      unique_wiki_count: ks.unique_wiki_count,
       service_url: ks.service_url,
       ks_missing: false,
       created_at: ks.created_at,

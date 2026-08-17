@@ -35,6 +35,9 @@ let kernelCalls: KernelCall[];
 let ksCalls: Array<{ method: string; args: unknown[] }>;
 let assets: Map<string, Record<string, unknown>>;
 let bindings: Array<Record<string, unknown>>;
+let kernelCodes: Map<string, number>;
+let projectTeamId: string;
+let assetDeleteCode: number;
 let app: Hono;
 
 /** Records every KS call and returns a plausible payload. */
@@ -69,7 +72,7 @@ function makeKnowledgeClient() {
     },
     knowledgeProjectGet: async (...a: unknown[]) => {
       record('knowledgeProjectGet', ...a);
-      return { project_id: PROJECT_ID, team_id: TEAM, name: 'LightRAG', description: null, repository_urls: [], tags: [], owner_user_id: USER, visibility: 'team', created_at: '', updated_at: '', assets: [{ asset_type: 'wiki', asset_id: WIKI_ID, created_at: '' }], collection_ids: [COLLECTION_ID] };
+      return { project_id: PROJECT_ID, team_id: projectTeamId, name: 'LightRAG', description: null, repository_urls: [], tags: [], owner_user_id: USER, visibility: 'team', created_at: '', updated_at: '', assets: [{ asset_type: 'wiki', asset_id: WIKI_ID, created_at: '' }], collection_ids: [COLLECTION_ID] };
     },
     knowledgeProjectList: async (...a: unknown[]) => { record('knowledgeProjectList', ...a); return { items: [], total: 0 }; },
     knowledgeProjectUpdate: async (...a: unknown[]) => { record('knowledgeProjectUpdate', ...a); return { project_id: PROJECT_ID, team_id: TEAM, name: 'X', description: null, repository_urls: [], tags: [], owner_user_id: USER, visibility: 'team', created_at: '', updated_at: '' }; },
@@ -100,7 +103,8 @@ function makeDeps(): PanelDeps {
     kernelHttp: {
       postEnvelope: async (path: string, body: Record<string, unknown>) => {
         kernelCalls.push({ path, body });
-        return { code: 0, message: 'ok', data: {} };
+        const code = kernelCodes.get(path) ?? 0;
+        return { code, message: code === 0 ? 'ok' : 'failed', data: code === 0 ? {} : null };
       },
     },
     metaKernel: {
@@ -127,7 +131,7 @@ function makeDeps(): PanelDeps {
           }
           case 'asset/delete':
             for (const id of (payload.asset_ids as string[]) ?? []) assets.delete(id);
-            return { code: 0, message: 'ok', data: {} };
+            return { code: assetDeleteCode, message: assetDeleteCode === 0 ? 'ok' : 'failed', data: {} };
           case 'acl/check':
             return { code: 0, message: 'ok', data: { allowed: true } };
           case 'agent/get':
@@ -183,6 +187,9 @@ beforeEach(() => {
   ksCalls = [];
   assets = new Map();
   bindings = [];
+  kernelCodes = new Map();
+  projectTeamId = TEAM;
+  assetDeleteCode = 0;
   const deps = makeDeps();
   app = new Hono();
   const api = new Hono();
@@ -217,6 +224,17 @@ describe('create registers the asset chain', () => {
     seedCollectionAsset();
     await post('/knowledge/project-collection/create', { team_id: TEAM, name: 'RAG Related Work' });
     expect(metaCalls.filter((m) => m.action === 'asset/create')).toHaveLength(0);
+  });
+
+  it('does not report success when Core rejects both knowledge entity writes', async () => {
+    kernelCodes.set('/v3/knowledge/create', 503);
+    kernelCodes.set('/v3/knowledge/update', 503);
+    const res = await post('/knowledge/project-collection/create', { team_id: TEAM, name: 'RAG Related Work' });
+    expect(res.status).toBe(502);
+    expect(kernelCalls.map((c) => c.path)).toEqual([
+      '/v3/knowledge/create',
+      '/v3/knowledge/update',
+    ]);
   });
 
   it('rejects an illegal visibility before calling KS', async () => {
@@ -346,6 +364,36 @@ describe('delete cascades metadata but not the wikis', () => {
     // No wiki was touched anywhere in the cascade.
     const wikiTouches = ksCalls.filter((k) => k.method.toLowerCase().includes('wiki') && k.method !== 'projectCollectionWikiSearch');
     expect(wikiTouches).toHaveLength(0);
+  });
+
+  it('surfaces an incomplete Core/meta cascade instead of silently succeeding', async () => {
+    seedCollectionAsset();
+    kernelCodes.set('/v3/knowledge/delete', 503);
+    const res = await post('/knowledge/project-collection/delete', { collection_id: COLLECTION_ID });
+    expect(res.status).toBe(502);
+  });
+});
+
+describe('Project writes use the Project actual team', () => {
+  it('rejects a forged team_id before updating a foreign-team Project', async () => {
+    projectTeamId = 'team-foreign';
+    const res = await post('/knowledge/project-collection/project/update', {
+      team_id: TEAM,
+      project_id: PROJECT_ID,
+      name: 'forged update',
+    });
+    expect(res.status).toBe(404);
+    expect(ksCalls.find((k) => k.method === 'knowledgeProjectUpdate')).toBeUndefined();
+  });
+
+  it('rejects a forged team_id before deleting a foreign-team Project', async () => {
+    projectTeamId = 'team-foreign';
+    const res = await post('/knowledge/project-collection/project/delete', {
+      team_id: TEAM,
+      project_id: PROJECT_ID,
+    });
+    expect(res.status).toBe(404);
+    expect(ksCalls.find((k) => k.method === 'knowledgeProjectDelete')).toBeUndefined();
   });
 });
 

@@ -98,6 +98,8 @@ describe("createApp mounts the project-collection routes under /v3", () => {
     const get = await call("/project-collection/get", { collection_id: collectionId });
     expect(get.body.data.service_url).toBe(PUBLIC_BASE_URL);
     expect(get.body.data.type).toBe("project-collection");
+    expect(get.body.data.wiki_binding_count).toBe(10);
+    expect(get.body.data.unique_wiki_count).toBe(10);
     expect(get.body.data.status).toBe("ready");
   });
 

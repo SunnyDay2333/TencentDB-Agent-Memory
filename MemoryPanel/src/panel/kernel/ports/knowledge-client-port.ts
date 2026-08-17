@@ -197,6 +197,8 @@ export interface ProjectAssetBinding {
 /** `/project-collection/get` 返回：Collection 详情 + 其 Project 列表。 */
 export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
   project_count: number;
+  wiki_binding_count: number;
+  unique_wiki_count: number;
   projects: KnowledgeProjectDetail[];
 }
 

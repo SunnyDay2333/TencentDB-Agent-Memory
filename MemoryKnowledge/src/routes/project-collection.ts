@@ -247,10 +247,15 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     if (!row) return c.json(wrapError(404, "project collection not found"), 404);
 
     const projects = collectionService.listCollectionProjects(serviceId, collectionId);
+    const wikiBindings = projects.flatMap(
+      (project) => collectionService.listProjectAssets(serviceId, project.project_id, "wiki") ?? [],
+    );
     return c.json(
       wrapOk({
         ...toProjectCollectionDetail(row),
         project_count: projects.length,
+        wiki_binding_count: wikiBindings.length,
+        unique_wiki_count: new Set(wikiBindings.map((binding) => binding.asset_id)).size,
         projects: projects.map(toKnowledgeProjectDetail),
       }),
     );
