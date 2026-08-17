@@ -21,7 +21,15 @@
 import { Hono } from "hono";
 
 import type { ProjectCollectionService, ProjectCollectionSearchService } from "../store/index.js";
-import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome } from "../store/index.js";
+import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
+import {
+  ASSET_VISIBILITIES,
+  isAssetVisibility,
+  isProjectCollectionId,
+  isKnowledgeProjectId,
+  isWikiId,
+  isCodeGraphId,
+} from "../store/index.js";
 import {
   extractIdFields,
   isValidIdSegment,
@@ -35,10 +43,35 @@ export interface ProjectCollectionRouteDeps {
   collectionService: ProjectCollectionService;
   /** Optional so management routes can be mounted without the query engine in tests. */
   collectionSearchService?: ProjectCollectionSearchService;
+  /**
+   * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
+   * Persisted as the Collection's `service_url` on create so the control plane can
+   * register it as a knowledge asset the Agent can self-discover.
+   */
+  publicBaseUrl?: string;
 }
 
 const QUERY_MAX = 2000;
 const PROJECT_IDS_MAX = 200;
+
+/**
+ * ID validation is namespace-aware, not just "safe path segment".
+ *
+ * A wrong prefix is a caller mistake → 400 with a message naming the expected shape.
+ * A well-formed id that belongs to another tenant/team still returns 404 with a
+ * generic body, so existence can never be probed (design §7.4).
+ */
+function badPrefix(field: string, expected: string): Response {
+  return Response.json(wrapError(400, `${field} must be a valid ${expected} id`), { status: 400 });
+}
+
+/** Parse an optional visibility field. `undefined` = absent, `"invalid"` = rejected. */
+function readVisibility(value: unknown): AssetVisibility | undefined | "invalid" {
+  if (value === undefined || value === null || value === "") return undefined;
+  return isAssetVisibility(value) ? value : "invalid";
+}
+
+const VISIBILITY_ERROR = `visibility must be one of: ${ASSET_VISIBILITIES.join(", ")}`;
 
 const NAME_MAX = 200;
 const DESCRIPTION_MAX = 2000;
@@ -111,7 +144,7 @@ function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutc
 
 export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps): Hono {
   const app = new Hono();
-  const { collectionService, collectionSearchService } = deps;
+  const { collectionService, collectionSearchService, publicBaseUrl } = deps;
 
   // ═══════════════════ Cross-project wiki search ═══════════════════
 
@@ -133,6 +166,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
 
     const collectionId = body.collection_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
     const query = body.query;
     if (typeof query !== "string" || !query.trim()) return c.json(wrapError(400, "query is required"), 400);
     if (query.length > QUERY_MAX) return c.json(wrapError(400, `query exceeds ${QUERY_MAX} chars`), 400);
@@ -143,8 +177,8 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
       if (body.project_ids.length > PROJECT_IDS_MAX) {
         return c.json(wrapError(400, `project_ids exceeds max ${PROJECT_IDS_MAX}`), 400);
       }
-      if (!body.project_ids.every((v): v is string => isValidIdSegment(v))) {
-        return c.json(wrapError(400, "project_ids must be valid project ids"), 400);
+      if (!body.project_ids.every((v): v is string => isKnowledgeProjectId(v))) {
+        return c.json(wrapError(400, "project_ids must all be valid proj- ids"), 400);
       }
       projectIds = body.project_ids;
     }
@@ -184,6 +218,8 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     if (!name) return c.json(wrapError(400, `name is required (1..${NAME_MAX} chars)`), 400);
     const description = readDescription(body.description);
     if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
 
     const { row, existed } = collectionService.createCollection({
       service_id: ids.service_id,
@@ -191,7 +227,10 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
       name,
       description: description ?? null,
       owner_user_id: ids.user_id ?? null,
-      visibility: typeof body.visibility === "string" && body.visibility ? body.visibility : undefined,
+      visibility,
+      // Persisted so the Panel can register the Collection as a knowledge asset and
+      // the Agent can reach `/tools/list` | `/tools/call` without extra config.
+      service_url: publicBaseUrl || null,
     });
     return c.json(wrapOk(toProjectCollectionDetail(row)), existed ? 200 : 201);
   });
@@ -202,6 +241,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const collectionId = body.collection_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
 
     const row = collectionService.getCollection(serviceId, collectionId);
     if (!row) return c.json(wrapError(404, "project collection not found"), 404);
@@ -233,8 +273,9 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const collectionId = body.collection_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
 
-    const patch: { name?: string; description?: string | null; visibility?: string } = {};
+    const patch: { name?: string; description?: string | null; visibility?: AssetVisibility } = {};
     if (body.name !== undefined) {
       const name = readName(body.name);
       if (!name) return c.json(wrapError(400, `name must be 1..${NAME_MAX} chars`), 400);
@@ -243,7 +284,9 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const description = readDescription(body.description);
     if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
     if (description !== undefined) patch.description = description;
-    if (typeof body.visibility === "string" && body.visibility) patch.visibility = body.visibility;
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+    if (visibility !== undefined) patch.visibility = visibility;
     if (Object.keys(patch).length === 0) {
       return c.json(wrapError(400, "at least one of name/description/visibility must be provided"), 400);
     }
@@ -269,6 +312,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const collectionId = body.collection_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
 
     const ok = collectionService.deleteCollection(serviceId, collectionId);
     if (!ok) return c.json(wrapError(404, "project collection not found"), 404);
@@ -290,6 +334,8 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     if (repositoryUrls === "invalid") return c.json(wrapError(400, "repository_urls must be string[]"), 400);
     const tags = readStringArray(body.tags, TAGS_MAX);
     if (tags === "invalid") return c.json(wrapError(400, "tags must be string[]"), 400);
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
 
     const { row, existed } = collectionService.createProject({
       service_id: ids.service_id,
@@ -299,7 +345,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
       repository_urls: repositoryUrls ?? [],
       tags: tags ?? [],
       owner_user_id: ids.user_id ?? null,
-      visibility: typeof body.visibility === "string" && body.visibility ? body.visibility : undefined,
+      visibility,
     });
     return c.json(wrapOk(toKnowledgeProjectDetail(row)), existed ? 200 : 201);
   });
@@ -310,6 +356,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const projectId = body.project_id;
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
 
     const row = collectionService.getProject(serviceId, projectId);
     if (!row) return c.json(wrapError(404, "knowledge project not found"), 404);
@@ -338,6 +385,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const collectionId = body.collection_id;
     if (collectionId !== undefined) {
       if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is invalid"), 400);
+      if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
       const collection = collectionService.getCollection(serviceId, collectionId);
       if (!collection) return c.json(wrapError(404, "project collection not found"), 404);
       const items = collectionService.listCollectionProjects(serviceId, collectionId);
@@ -366,13 +414,14 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const projectId = body.project_id;
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
 
     const patch: {
       name?: string;
       description?: string | null;
       repository_urls?: string[];
       tags?: string[];
-      visibility?: string;
+      visibility?: AssetVisibility;
     } = {};
     if (body.name !== undefined) {
       const name = readName(body.name);
@@ -388,7 +437,9 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const tags = readStringArray(body.tags, TAGS_MAX);
     if (tags === "invalid") return c.json(wrapError(400, "tags must be string[]"), 400);
     if (tags !== undefined) patch.tags = tags;
-    if (typeof body.visibility === "string" && body.visibility) patch.visibility = body.visibility;
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+    if (visibility !== undefined) patch.visibility = visibility;
     if (Object.keys(patch).length === 0) {
       return c.json(wrapError(400, "at least one updatable field must be provided"), 400);
     }
@@ -413,6 +464,7 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const body = await c.req.json<Record<string, unknown>>();
     const projectId = body.project_id;
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
 
     const ok = collectionService.deleteProject(serviceId, projectId);
     if (!ok) return c.json(wrapError(404, "knowledge project not found"), 404);
@@ -429,6 +481,8 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const projectId = body.project_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
     const position =
       typeof body.position === "number" && Number.isInteger(body.position) && body.position >= 0
         ? body.position
@@ -461,6 +515,8 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     const projectId = body.project_id;
     if (!isValidIdSegment(collectionId)) return c.json(wrapError(400, "collection_id is required"), 400);
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isProjectCollectionId(collectionId)) return badPrefix("collection_id", "pc-");
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
 
     const outcome = collectionService.unbindProject(ids.service_id, collectionId, projectId, ids.team_id);
     const err = bindOutcomeError(outcome);
@@ -482,9 +538,14 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
     const projectId = body.project_id;
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
     const assetId = body.asset_id;
     if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
     const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
+    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
+    if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
 
     const outcome = collectionService.bindAsset(ids.service_id, projectId, assetType, assetId, ids.team_id);
     const err = bindOutcomeError(outcome);
@@ -505,9 +566,14 @@ export function createProjectCollectionRoutes(deps: ProjectCollectionRouteDeps):
     if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
     const projectId = body.project_id;
     if (!isValidIdSegment(projectId)) return c.json(wrapError(400, "project_id is required"), 400);
+    if (!isKnowledgeProjectId(projectId)) return badPrefix("project_id", "proj-");
     const assetId = body.asset_id;
     if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
     const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
+    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
+    if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
 
     const outcome = collectionService.unbindAsset(ids.service_id, projectId, assetType, assetId, ids.team_id);
     const err = bindOutcomeError(outcome);

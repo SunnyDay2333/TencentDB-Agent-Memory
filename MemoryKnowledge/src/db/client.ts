@@ -166,6 +166,7 @@ export function migrate(_db: Db, raw: Database.Database): void {
       description    TEXT,
       owner_user_id  TEXT,
       visibility     TEXT NOT NULL DEFAULT 'team',
+      service_url    TEXT,
       created_at     TEXT NOT NULL,
       updated_at     TEXT NOT NULL,
       deleted_at     TEXT
@@ -232,6 +233,9 @@ export function migrate(_db: Db, raw: Database.Database): void {
   // service_id on audit tables is nullable → safe to add to existing dev DBs.
   addColumnIfMissing(raw, "knowledge_wiki_audit", "service_id", "TEXT");
   addColumnIfMissing(raw, "knowledge_code_graph_audit", "service_id", "TEXT");
+  // Databases created by the first cross-project release predate service_url on
+  // collections; nullable ADD COLUMN upgrades them without touching existing rows.
+  addColumnIfMissing(raw, "knowledge_project_collection", "service_url", "TEXT");
 }
 
 /** Add a column to a table if it doesn't already exist. SQLite-safe. */

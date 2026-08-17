@@ -197,8 +197,20 @@ export interface ProjectCollectionDetail {
   team_id: string;
   name: string;
   description: string | null;
+  /** Alias of `description` — the field name the knowledge-asset chain expects. */
+  summary: string | null;
   owner_user_id: string | null;
   visibility: string;
+  /** Tools self-discovery base, e.g. `http://host:8421/v3`. */
+  service_url: string | null;
+  /**
+   * A Collection has no build pipeline of its own: it is queryable the moment it
+   * exists, and per-wiki readiness surfaces inside a search response's `failures`.
+   * Reported as a constant so the control plane can treat it like any other asset.
+   */
+  status: "ready";
+  /** Knowledge-entity type, matching MemoryCore's `KnowledgeType`. */
+  type: "project-collection";
   created_at: string;
   updated_at: string;
 }
@@ -209,8 +221,12 @@ export function toProjectCollectionDetail(row: ProjectCollectionRow): ProjectCol
     team_id: row.team_id,
     name: row.name,
     description: row.description,
+    summary: row.description,
     owner_user_id: row.owner_user_id,
     visibility: row.visibility,
+    service_url: row.service_url,
+    status: "ready",
+    type: "project-collection",
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

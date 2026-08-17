@@ -2,9 +2,10 @@ openapi: 3.0.3
 info:
   title: Knowledge Service API
   description: |
-    Standalone knowledge service for Code-Graph + LLM-Wiki.
-    Provides 28 endpoints for managing and querying code repositories
-    and wiki knowledge bases.
+    Standalone knowledge service for Code-Graph + LLM-Wiki + Project Collection.
+    Provides 28 single-asset endpoints for managing and querying code repositories
+    and wiki knowledge bases, plus 15 Project Collection endpoints for organising
+    several projects and searching all of their wikis in one call.
 
     ## Multi-tenancy (001)
 
@@ -19,10 +20,35 @@ info:
 
     Assets have globally unique, immutable IDs:
 
-    | Asset Type  | Field           | Prefix   | Example        |
-    |-------------|-----------------|----------|----------------|
-    | LLM-Wiki    | `wiki_id`       | `wiki-`  | `wiki-9c1f2b`  |
-    | Code-Graph  | `code_graph_id` | `cg-`    | `cg-7e3d10`    |
+    | Asset Type         | Field           | Prefix   | Example          |
+    |--------------------|-----------------|----------|------------------|
+    | LLM-Wiki           | `wiki_id`       | `wiki-`  | `wiki-9c1f2ba0`  |
+    | Code-Graph         | `code_graph_id` | `cg-`    | `cg-7e3d1099`    |
+    | Project Collection | `collection_id` | `pc-`    | `pc-4a7b2c31`    |
+    | Knowledge Project  | `project_id`    | `proj-`  | `proj-51d0e8fa`  |
+
+    Every id is `<prefix>` + 8 chars of `[0-9a-z]`. Ids are validated against their
+    own namespace: a well-formed id with the WRONG prefix returns **400**, while a
+    correctly-shaped id belonging to another tenant/team returns **404** with a
+    generic body so existence cannot be probed.
+
+    ## Project Collection (cross-project Wiki)
+
+    A `ProjectCollection` (`pc-`) groups several `KnowledgeProject`s (`proj-`), and
+    each project binds one or more wiki assets. `POST /project-collection/wiki/search`
+    queries every bound wiki through the existing single-wiki engine under bounded
+    concurrency and fuses the per-wiki rankings with **Reciprocal Rank Fusion**
+    (fixed `k = 60`, not a request parameter).
+
+    Raw BM25 scores from different indexes are NOT comparable, so every evidence item
+    carries three separate numbers:
+
+    - `raw_score` — the engine's own score inside its wiki (diagnostic only);
+    - `local_rank` — 1-based rank inside its own wiki;
+    - `fusion_score` — the ONLY field valid for cross-wiki ordering.
+
+    Deleting a Collection or a Project removes binding rows only; the bound
+    `wiki-` assets are never deleted.
 
     ## Response Envelope
 
@@ -44,6 +70,15 @@ tags:
     description: Wiki knowledge base management and querying.
   - name: Code-Graph
     description: Code repository indexing and structured code queries.
+  - name: Project-Collection
+    description: >-
+      Composite knowledge assets — group projects, bind wiki assets to them, and
+      search every wiki in the collection with one request.
+  - name: Tools
+    description: >-
+      Agent self-discovery. `tools/list` reports the read-only tools available for a
+      knowledge resource; `tools/call` executes one. Management operations are never
+      exposed here.
 
 paths:
   # ═══════════════════════════════════════════════
@@ -711,6 +746,652 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  # ═══════════════════════════════════════════════
+  # Project Collection (15 endpoints)
+  # ═══════════════════════════════════════════════
+
+  /project-collection/create:
+    post:
+      tags: [Project-Collection]
+      summary: Create a project collection
+      description: |
+        Generates `collection_id` (`pc-` + 8 chars). Idempotent: the same
+        (service_id, team_id, name) returns the existing collection with 200.
+        `service_url` is populated from `KNOWLEDGE_PUBLIC_BASE_URL` so the control
+        plane can register the collection as a knowledge asset.
+      operationId: createProjectCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCollectionCreateRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectCollectionDetailResponse'
+        '200':
+          description: Already existed (idempotent)
+        '400':
+          description: Missing team_id/name, or invalid visibility
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/get:
+    post:
+      tags: [Project-Collection]
+      summary: Get a collection with its projects
+      operationId: getProjectCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection_id]
+              properties:
+                collection_id:
+                  type: string
+                  pattern: "^pc-[0-9a-z]{8}$"
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/ProjectCollectionDetail'
+                          - type: object
+                            properties:
+                              project_count:
+                                type: integer
+                              projects:
+                                type: array
+                                items:
+                                  $ref: '#/components/schemas/KnowledgeProjectDetail'
+        '400':
+          description: collection_id missing or not a `pc-` id
+        '404':
+          description: Not found, or belongs to another tenant/team
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/list:
+    post:
+      tags: [Project-Collection]
+      summary: List a team's collections
+      operationId: listProjectCollections
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [team_id]
+              properties:
+                team_id:
+                  type: string
+                limit:
+                  type: integer
+                  default: 100
+                  maximum: 500
+                offset:
+                  type: integer
+                  default: 0
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Missing team_id
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/update:
+    post:
+      tags: [Project-Collection]
+      summary: Update collection name / description / visibility
+      operationId: updateProjectCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection_id]
+              properties:
+                collection_id:
+                  type: string
+                  pattern: "^pc-[0-9a-z]{8}$"
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                visibility:
+                  $ref: '#/components/schemas/AssetVisibility'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Invalid id, no updatable field, or invalid visibility
+        '404':
+          description: Not found
+        '409':
+          description: Name already used in this team
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/delete:
+    post:
+      tags: [Project-Collection]
+      summary: Delete a collection
+      description: |
+        Removes the collection row and its Collection↔Project bindings.
+        **Projects and their bound wiki assets are NOT deleted.**
+      operationId: deleteProjectCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collection_id]
+              properties:
+                collection_id:
+                  type: string
+                  pattern: "^pc-[0-9a-z]{8}$"
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/create:
+    post:
+      tags: [Project-Collection]
+      summary: Create a knowledge project
+      description: |
+        Generates `project_id` (`proj-` + 8 chars). Idempotent on
+        (service_id, team_id, name). `repository_urls` is metadata only — this
+        service never clones anything.
+      operationId: createKnowledgeProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeProjectCreateRequest'
+      responses:
+        '201':
+          description: Created
+        '200':
+          description: Already existed (idempotent)
+        '400':
+          description: Missing team_id/name, or invalid visibility/arrays
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/get:
+    post:
+      tags: [Project-Collection]
+      summary: Get a project with its asset bindings and collection memberships
+      operationId: getKnowledgeProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id]
+              properties:
+                project_id:
+                  type: string
+                  pattern: "^proj-[0-9a-z]{8}$"
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: project_id missing or not a `proj-` id
+        '404':
+          description: Not found
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/list:
+    post:
+      tags: [Project-Collection]
+      summary: List projects, by team or by collection
+      description: |
+        Pass `collection_id` to list a collection's members (no team_id needed — this
+        is what the Agent tool `list_projects` uses), or `team_id` to list every
+        project in the team. `collection_id` wins when both are present. The team
+        listing supports well over 100 projects; 10 is never a cap.
+      operationId: listKnowledgeProjects
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                collection_id:
+                  type: string
+                  pattern: "^pc-[0-9a-z]{8}$"
+                team_id:
+                  type: string
+                limit:
+                  type: integer
+                  default: 100
+                  maximum: 500
+                offset:
+                  type: integer
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Neither collection_id nor team_id provided
+        '404':
+          description: Collection not found
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/update:
+    post:
+      tags: [Project-Collection]
+      summary: Update a project
+      operationId: updateKnowledgeProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id]
+              properties:
+                project_id:
+                  type: string
+                  pattern: "^proj-[0-9a-z]{8}$"
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                repository_urls:
+                  type: array
+                  items:
+                    type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                visibility:
+                  $ref: '#/components/schemas/AssetVisibility'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Invalid id / field
+        '404':
+          description: Not found
+        '409':
+          description: Name already used in this team
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/delete:
+    post:
+      tags: [Project-Collection]
+      summary: Delete a project
+      description: |
+        Removes the project row, its collection memberships and its asset bindings.
+        **The bound wiki assets are NOT deleted.**
+      operationId: deleteKnowledgeProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id]
+              properties:
+                project_id:
+                  type: string
+                  pattern: "^proj-[0-9a-z]{8}$"
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/bind:
+    post:
+      tags: [Project-Collection]
+      summary: Add a project to a collection
+      description: |
+        Idempotent — re-binding an existing pair returns `created: false` and creates
+        no duplicate row. The collection and the project must share the same
+        `service_id` AND `team_id`; `team_id` in the body must match both. Any
+        mismatch returns a generic 404.
+      operationId: bindProjectToCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [team_id, collection_id, project_id]
+              properties:
+                team_id:
+                  type: string
+                collection_id:
+                  type: string
+                  pattern: "^pc-[0-9a-z]{8}$"
+                project_id:
+                  type: string
+                  pattern: "^proj-[0-9a-z]{8}$"
+                position:
+                  type: integer
+                  description: Display order inside the collection.
+      responses:
+        '200':
+          description: Bound (`created` is false when the binding already existed)
+        '400':
+          description: Missing/ill-formed ids
+        '404':
+          description: Collection or project unreachable (cross-tenant / cross-team)
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/project/unbind:
+    post:
+      tags: [Project-Collection]
+      summary: Remove a project from a collection
+      description: The project itself is not deleted.
+      operationId: unbindProjectFromCollection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [team_id, collection_id, project_id]
+              properties:
+                team_id:
+                  type: string
+                collection_id:
+                  type: string
+                project_id:
+                  type: string
+      responses:
+        '200':
+          description: Unbound
+        '404':
+          description: Unreachable resource
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/asset/bind:
+    post:
+      tags: [Project-Collection]
+      summary: Bind a wiki asset to a project
+      description: |
+        `asset_type` defaults to `wiki`. The wiki must exist in the same
+        `service_id` AND `team_id` as the project. Idempotent.
+
+        `code_graph` is modelled in the storage layer but **not bindable in this
+        phase** — it returns 400 until cross-CodeGraph support ships.
+      operationId: bindAssetToProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [team_id, project_id, asset_id]
+              properties:
+                team_id:
+                  type: string
+                project_id:
+                  type: string
+                  pattern: "^proj-[0-9a-z]{8}$"
+                asset_id:
+                  type: string
+                  pattern: "^wiki-[0-9a-z]{8}$"
+                asset_type:
+                  type: string
+                  enum: [wiki, code_graph]
+                  default: wiki
+      responses:
+        '200':
+          description: Bound (`created` is false when it already existed)
+        '400':
+          description: Ill-formed id, or a not-yet-supported asset_type
+        '404':
+          description: Project or wiki unreachable
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/asset/unbind:
+    post:
+      tags: [Project-Collection]
+      summary: Unbind an asset from a project
+      description: The wiki asset itself is not deleted.
+      operationId: unbindAssetFromProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [team_id, project_id, asset_id]
+              properties:
+                team_id:
+                  type: string
+                project_id:
+                  type: string
+                asset_id:
+                  type: string
+                asset_type:
+                  type: string
+                  enum: [wiki, code_graph]
+                  default: wiki
+      responses:
+        '200':
+          description: Unbound
+        '404':
+          description: Unreachable resource
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /project-collection/wiki/search:
+    post:
+      tags: [Project-Collection]
+      summary: Search every wiki in a collection (cross-project, RRF-fused)
+      description: |
+        One request replaces N single-wiki searches.
+
+        Flow: expand Collection → Projects → bound wikis, drop missing/not-ready
+        assets (recording why), query the remaining wikis through the existing
+        single-wiki engine with bounded concurrency, attribute each hit to its
+        project, dedupe by `project_id + wiki_id + page_ref`, fuse with RRF
+        (`k = 60`), truncate to `limit` and group by project.
+
+        **Partial failure is a success.** A missing, not-ready or throwing wiki
+        appears in `failures[]` while the other projects still return results, and
+        `stats.partial` becomes true. An empty collection and a collection with no
+        ready wiki both return a well-formed empty result, never an error — so a
+        caller can tell "no evidence" apart from "could not look".
+
+        A wiki shared by several projects is queried **once** but still produces one
+        evidence item per owning project; see the stats field descriptions.
+      operationId: searchProjectCollectionWikis
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrossWikiSearchRequest'
+      responses:
+        '200':
+          description: Success (including empty and partial-failure results)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CrossWikiSearchResponse'
+        '400':
+          description: Missing query, ill-formed ids, or project_ids outside the collection
+        '404':
+          description: Collection unreachable
+        '503':
+          description: Cross-project search not wired in this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  # ═══════════════════════════════════════════════
+  # Agent self-discovery tools (2 endpoints)
+  # ═══════════════════════════════════════════════
+
+  /tools/list:
+    post:
+      tags: [Tools]
+      summary: Discover the read-only tools of a knowledge resource
+      description: |
+        `knowledge_id` selects the resource and its namespace decides the tool set:
+
+        | Prefix  | `type`               | Tools                                                            |
+        |---------|----------------------|------------------------------------------------------------------|
+        | `wiki-` | `wiki`               | get_info, search, list_pages, read_page, get_graph, list_raw, read_raw |
+        | `cg-`   | `code-graph`         | get_info, search, explore, callers, callees, impact, node, status, files |
+        | `pc-`   | `project-collection` | list_projects, search_wikis                                        |
+
+        Management operations (create / delete / bind / ingest / sync) are never
+        listed here.
+      operationId: listTools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [knowledge_id]
+              properties:
+                knowledge_id:
+                  type: string
+                  description: "`wiki-...`, `cg-...` or `pc-...`"
+            examples:
+              projectCollection:
+                summary: Project Collection
+                value:
+                  knowledge_id: pc-4a7b2c31
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          knowledge_id:
+                            type: string
+                          type:
+                            type: string
+                            enum: [wiki, code-graph, project-collection]
+                          name:
+                            type: string
+                          summary:
+                            type: string
+                            nullable: true
+                          status:
+                            type: string
+                          tools:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
+                                description:
+                                  type: string
+                                params:
+                                  type: object
+        '400':
+          description: Missing or unrecognised knowledge_id namespace
+        '404':
+          description: Resource unreachable
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /tools/call:
+    post:
+      tags: [Tools]
+      summary: Execute one read-only tool on a knowledge resource
+      description: |
+        `tool_name` must be one the matching `tools/list` returned; anything else is
+        **403**, including every management verb.
+      operationId: callTool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [knowledge_id, tool_name, params]
+              properties:
+                knowledge_id:
+                  type: string
+                tool_name:
+                  type: string
+                params:
+                  type: object
+            examples:
+              crossProjectSearch:
+                summary: Cross-project wiki search
+                value:
+                  knowledge_id: pc-4a7b2c31
+                  tool_name: search_wikis
+                  params:
+                    query: "compare the document chunking methods of these projects"
+                    limit: 20
+              listProjects:
+                summary: List the collection's projects
+                value:
+                  knowledge_id: pc-4a7b2c31
+                  tool_name: list_projects
+                  params: {}
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Missing/ill-formed parameters
+        '403':
+          description: Tool not in the resource's read-only whitelist
+        '404':
+          description: Resource unreachable
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
 components:
   parameters:
     ServiceIdHeader:
@@ -763,6 +1444,333 @@ components:
           type: string
         task_id:
           type: string
+
+    # ── Project Collection Schemas ──
+
+    AssetVisibility:
+      type: string
+      enum: [private, team, restricted, agent, task]
+      default: team
+      description: >-
+        Closed enum, aligned with MemoryCore `AssetVisibility`. Any other value is
+        rejected with 400 — it is never stored.
+
+    ProjectCollectionDetail:
+      type: object
+      properties:
+        collection_id:
+          type: string
+          pattern: "^pc-[0-9a-z]{8}$"
+        team_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        summary:
+          type: string
+          nullable: true
+          description: Alias of `description`, matching the knowledge-entity field name.
+        owner_user_id:
+          type: string
+          nullable: true
+        visibility:
+          $ref: '#/components/schemas/AssetVisibility'
+        service_url:
+          type: string
+          nullable: true
+          description: Tools self-discovery base (includes the API prefix, e.g. http://host:8421/v3)
+        status:
+          type: string
+          enum: [ready]
+          description: >-
+            A collection has no build pipeline of its own — it is queryable as soon as
+            it exists. Per-wiki readiness surfaces in a search response's `failures`.
+        type:
+          type: string
+          enum: [project-collection]
+          description: Knowledge-entity type, matching MemoryCore `KnowledgeType`.
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    ProjectCollectionDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ProjectCollectionDetail'
+
+    ProjectCollectionCreateRequest:
+      type: object
+      required: [team_id, name]
+      properties:
+        team_id:
+          type: string
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+          maxLength: 2000
+        visibility:
+          $ref: '#/components/schemas/AssetVisibility'
+        user_id:
+          type: string
+
+    KnowledgeProjectDetail:
+      type: object
+      properties:
+        project_id:
+          type: string
+          pattern: "^proj-[0-9a-z]{8}$"
+        team_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        repository_urls:
+          type: array
+          items:
+            type: string
+          description: Metadata only — this service never clones a repository.
+        tags:
+          type: array
+          items:
+            type: string
+        owner_user_id:
+          type: string
+          nullable: true
+        visibility:
+          $ref: '#/components/schemas/AssetVisibility'
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    KnowledgeProjectCreateRequest:
+      type: object
+      required: [team_id, name]
+      properties:
+        team_id:
+          type: string
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+          nullable: true
+        repository_urls:
+          type: array
+          items:
+            type: string
+          maxItems: 50
+        tags:
+          type: array
+          items:
+            type: string
+          maxItems: 50
+        visibility:
+          $ref: '#/components/schemas/AssetVisibility'
+        user_id:
+          type: string
+
+    CrossWikiSearchRequest:
+      type: object
+      required: [collection_id, query]
+      properties:
+        collection_id:
+          type: string
+          pattern: "^pc-[0-9a-z]{8}$"
+        query:
+          type: string
+          maxLength: 2000
+        project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            pattern: "^proj-[0-9a-z]{8}$"
+          description: >-
+            Optional subset. Every entry must belong to the collection — a
+            non-member is a 400, never a silently narrowed search.
+        limit:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 200
+          description: Global cap after fusion. Clamped server-side.
+        per_wiki_limit:
+          type: integer
+          default: 10
+          minimum: 1
+          maximum: 50
+          description: Candidates taken from each wiki. Clamped server-side.
+        concurrency:
+          type: integer
+          default: 4
+          minimum: 1
+          maximum: 10
+          description: >-
+            Max wikis queried at once. Clamped server-side — the client value is
+            never trusted as sent.
+
+    KnowledgeEvidence:
+      type: object
+      description: >-
+        One piece of traceable evidence. `snippet` comes verbatim from the search
+        engine and is never LLM-generated.
+      properties:
+        project_id:
+          type: string
+        project_name:
+          type: string
+        source_type:
+          type: string
+          enum: [wiki, code]
+        asset_id:
+          type: string
+          description: The `wiki-` id this evidence came from.
+        title:
+          type: string
+        location:
+          type: string
+          description: Stable, re-readable page reference (e.g. `wiki/concepts/indexing.md`).
+        snippet:
+          type: string
+        local_rank:
+          type: integer
+          description: 1-based rank inside its OWN wiki.
+        raw_score:
+          type: number
+          nullable: true
+          description: >-
+            BM25 score inside its own index. Diagnostic only — NOT comparable across
+            wikis.
+        fusion_score:
+          type: number
+          description: RRF score; the only field valid for cross-wiki ordering.
+        metadata:
+          type: object
+          properties:
+            wiki_id:
+              type: string
+            wiki_name:
+              type: string
+            page_ref:
+              type: string
+            page_type:
+              type: string
+            hop:
+              type: integer
+
+    CrossWikiSearchStats:
+      type: object
+      description: >-
+        The binding graph is many-to-many, so each count says explicitly what it
+        counts.
+      properties:
+        project_count:
+          type: integer
+          description: Projects in scope after any `project_ids` filter.
+        wiki_binding_count:
+          type: integer
+          description: >-
+            Project↔Wiki binding rows in scope. Ten projects binding the same wiki → 10.
+        unique_wiki_count:
+          type: integer
+          description: Distinct wiki assets behind those bindings. Same example → 1.
+        wiki_count:
+          type: integer
+          deprecated: true
+          description: Backward-compatible alias of `wiki_binding_count`.
+        searched_wiki_count:
+          type: integer
+          description: >-
+            Distinct wikis the engine actually queried. A wiki shared by N projects is
+            searched ONCE and counted once.
+        failed_wiki_count:
+          type: integer
+          description: >-
+            Distinct wikis that could not be queried — counted once however many
+            projects bind them.
+        attribution_failure_count:
+          type: integer
+          description: >-
+            Length of `failures[]`: one entry per (project, wiki), so a caller can see
+            exactly which projects lost evidence.
+        candidate_count:
+          type: integer
+          description: Deduped candidates before the global `limit` truncation.
+        returned_count:
+          type: integer
+          description: Items actually returned in `results` after the `limit` cut.
+        partial:
+          type: boolean
+          description: True when `failures[]` is non-empty.
+
+    CrossWikiSearchResponse:
+      type: object
+      properties:
+        collection:
+          type: object
+          properties:
+            collection_id:
+              type: string
+            name:
+              type: string
+        query:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeEvidence'
+          description: Globally fused, ordered by `fusion_score` with a deterministic tie-break.
+        groups:
+          type: array
+          description: Per-project view; `result_indexes` point into `results`.
+          items:
+            type: object
+            properties:
+              project_id:
+                type: string
+              project_name:
+                type: string
+              result_count:
+                type: integer
+              result_indexes:
+                type: array
+                items:
+                  type: integer
+        failures:
+          type: array
+          description: Never silently dropped — one entry per (project, wiki) that failed.
+          items:
+            type: object
+            properties:
+              project_id:
+                type: string
+              project_name:
+                type: string
+              asset_id:
+                type: string
+              reason:
+                type: string
+                enum: [not_found, not_ready, error]
+              message:
+                type: string
+                description: Present for `error`; truncated engine message.
+              status:
+                type: string
+                description: Present for `not_ready`; the wiki status that blocked the query.
+        stats:
+          $ref: '#/components/schemas/CrossWikiSearchStats'
 
     # ── Wiki Schemas ──
 

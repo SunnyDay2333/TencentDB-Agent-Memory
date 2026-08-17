@@ -130,9 +130,12 @@ describe("POST /v3/project-collection/wiki/search — results", () => {
     expect(body.data.failures).toEqual([]);
     expect(body.data.stats).toEqual({
       project_count: 10,
+      wiki_binding_count: 10,
+      unique_wiki_count: 10,
       wiki_count: 10,
       searched_wiki_count: 10,
       failed_wiki_count: 0,
+      attribution_failure_count: 0,
       candidate_count: 10,
       returned_count: 10,
       partial: false,
@@ -217,7 +220,7 @@ describe("POST /v3/project-collection/wiki/search — results", () => {
 
     const body = await json(await search({ collection_id: fixture.collectionId, query: "q" }));
     expect(body.data.stats.project_count).toBe(10);
-    expect(body.data.stats.wiki_count).toBe(10);
+    expect(body.data.stats.wiki_binding_count).toBe(10);
     expect(body.data.stats.searched_wiki_count).toBe(9);
     expect(body.data.results.some((r: any) => r.project_id === projectId)).toBe(false);
   });
@@ -231,7 +234,7 @@ describe("POST /v3/project-collection/wiki/search — results", () => {
     app = buildApp(makeFakeWikiSearch({ hits, calls }));
 
     const body = await json(await search({ collection_id: fixture.collectionId, query: "q" }));
-    expect(body.data.stats.wiki_count).toBe(11);
+    expect(body.data.stats.wiki_binding_count).toBe(11);
     const forProject = body.data.results.filter((r: any) => r.project_id === projectId);
     expect(forProject).toHaveLength(2);
   });

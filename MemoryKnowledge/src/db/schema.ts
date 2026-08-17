@@ -158,6 +158,12 @@ export const knowledgeProjectCollection = sqliteTable(
     description: text("description"),
     ownerUserId: text("owner_user_id"),
     visibility: text("visibility").notNull().default("team"),
+    /**
+     * Tools self-discovery base (already includes the API prefix, e.g.
+     * `http://host:8421/v3`). Same contract as knowledge_wiki.service_url so the
+     * control plane can register a Collection as a first-class knowledge asset.
+     */
+    serviceUrl: text("service_url"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     // Reserved for a future soft-delete policy; MVP hard-deletes like wiki/code-graph.

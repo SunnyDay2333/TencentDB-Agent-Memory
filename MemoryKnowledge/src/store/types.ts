@@ -203,6 +203,20 @@ export interface SyncedWikiRef {
 // as the asset tables: `serviceId` is always the FIRST parameter, id-only reads
 // included, so a foreign tenant can never resolve another tenant's row.
 
+/**
+ * Visibility values, aligned with MemoryCore's `AssetVisibility`
+ * (`MemoryCore/src/metadata/types.ts`). Kept as a closed union so a Collection
+ * registered as a `project_collection` meta asset can never carry a value the
+ * control plane would reject.
+ */
+export const ASSET_VISIBILITIES = ["private", "team", "restricted", "agent", "task"] as const;
+export type AssetVisibility = (typeof ASSET_VISIBILITIES)[number];
+export const DEFAULT_ASSET_VISIBILITY: AssetVisibility = "team";
+
+export function isAssetVisibility(value: unknown): value is AssetVisibility {
+  return typeof value === "string" && (ASSET_VISIBILITIES as readonly string[]).includes(value);
+}
+
 export interface ProjectCollectionRow {
   collection_id: string;
   service_id: string;
@@ -210,7 +224,9 @@ export interface ProjectCollectionRow {
   name: string;
   description: string | null;
   owner_user_id: string | null;
-  visibility: string;
+  visibility: AssetVisibility;
+  /** Tools self-discovery base (e.g. `http://host:8421/v3`), same shape as wiki/code-graph. */
+  service_url: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -222,13 +238,15 @@ export interface CreateProjectCollectionInput {
   name: string;
   description?: string | null;
   owner_user_id?: string | null;
-  visibility?: string;
+  visibility?: AssetVisibility;
+  service_url?: string | null;
 }
 
 export interface ProjectCollectionPatch {
   name?: string;
   description?: string | null;
-  visibility?: string;
+  visibility?: AssetVisibility;
+  service_url?: string | null;
 }
 
 export interface KnowledgeProjectRow {
@@ -240,7 +258,7 @@ export interface KnowledgeProjectRow {
   repository_urls: string[];
   tags: string[];
   owner_user_id: string | null;
-  visibility: string;
+  visibility: AssetVisibility;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -254,7 +272,7 @@ export interface CreateKnowledgeProjectInput {
   repository_urls?: string[];
   tags?: string[];
   owner_user_id?: string | null;
-  visibility?: string;
+  visibility?: AssetVisibility;
 }
 
 export interface KnowledgeProjectPatch {
@@ -262,7 +280,7 @@ export interface KnowledgeProjectPatch {
   description?: string | null;
   repository_urls?: string[];
   tags?: string[];
-  visibility?: string;
+  visibility?: AssetVisibility;
 }
 
 /** Asset kinds a Project can own. `code_graph` is modelled now, queried in a later phase. */

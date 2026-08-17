@@ -79,6 +79,7 @@ export function createApp() {
   api.route("/project-collection", createProjectCollectionRoutes({
     collectionService: knowledgeModule.collectionService,
     collectionSearchService: knowledgeModule.collectionSearchService,
+    publicBaseUrl: config.publicBaseUrl,
   }));
 
   // tools/list + tools/call — Agent self-discovery HTTP endpoints

@@ -25,7 +25,14 @@ export type {
   SyncedWikiRef,
 } from "./types.js";
 
+export {
+  ASSET_VISIBILITIES,
+  DEFAULT_ASSET_VISIBILITY,
+  isAssetVisibility,
+} from "./types.js";
+
 export type {
+  AssetVisibility,
   IProjectCollectionStore,
   ProjectCollectionRow,
   CreateProjectCollectionInput,

@@ -66,7 +66,8 @@ describe("ten-project acceptance", () => {
     });
 
     expect(res.stats.project_count).toBe(10);
-    expect(res.stats.wiki_count).toBe(10);
+    expect(res.stats.wiki_binding_count).toBe(10);
+    expect(res.stats.unique_wiki_count).toBe(10);
     expect(res.stats.searched_wiki_count).toBe(10);
     expect(res.stats.failed_wiki_count).toBe(0);
     expect(res.stats.partial).toBe(false);
@@ -148,7 +149,8 @@ describe("multi-wiki projects", () => {
       query: "chunking",
     });
 
-    expect(res.stats.wiki_count).toBe(11);
+    expect(res.stats.wiki_binding_count).toBe(11);
+    expect(res.stats.unique_wiki_count).toBe(11);
     expect(res.stats.searched_wiki_count).toBe(11);
     expect(calls).toHaveLength(11);
     const projectResults = res.results.filter((r) => r.project_id === projectId);
@@ -183,7 +185,10 @@ describe("multi-wiki projects", () => {
     expect(res.results).toHaveLength(2);
     expect(res.results.map((r) => r.project_id).sort()).toEqual([...projectIds].sort());
     expect(res.groups).toHaveLength(2);
-    expect(res.stats.wiki_count).toBe(2);
+    // Two bindings, one underlying wiki, searched exactly once.
+    expect(res.stats.wiki_binding_count).toBe(2);
+    expect(res.stats.unique_wiki_count).toBe(1);
+    expect(res.stats.searched_wiki_count).toBe(1);
   });
 });
 
@@ -202,7 +207,7 @@ describe("project subset filtering", () => {
     });
 
     expect(res.stats.project_count).toBe(2);
-    expect(res.stats.wiki_count).toBe(2);
+    expect(res.stats.wiki_binding_count).toBe(2);
     expect(calls).toHaveLength(2);
     expect(new Set(res.results.map((r) => r.project_id))).toEqual(new Set(subset));
   });
@@ -248,9 +253,12 @@ describe("empty and unavailable collections", () => {
     expect(res.failures).toEqual([]);
     expect(res.stats).toEqual({
       project_count: 0,
+      wiki_binding_count: 0,
+      unique_wiki_count: 0,
       wiki_count: 0,
       searched_wiki_count: 0,
       failed_wiki_count: 0,
+      attribution_failure_count: 0,
       candidate_count: 0,
       returned_count: 0,
       partial: false,
@@ -304,9 +312,11 @@ describe("partial failure", () => {
       expect.objectContaining({ project_id: brokenProject, asset_id: brokenWiki, reason: "error", message: "index.db is corrupt" }),
     ]);
     expect(res.stats).toMatchObject({
-      wiki_count: 10,
+      wiki_binding_count: 10,
+      unique_wiki_count: 10,
       searched_wiki_count: 9,
       failed_wiki_count: 1,
+      attribution_failure_count: 1,
       returned_count: 9,
       partial: true,
     });
@@ -340,9 +350,14 @@ describe("partial failure", () => {
     const service = makeService(makeFakeWikiSearch({ hits: {}, errors: { [shared.wiki_id]: "boom" } }));
     const res = await ok(service, { serviceId: SERVICE_A, collectionId: collection.collection_id, query: "q" });
 
+    // Attribution is per (project, wiki) so both projects know they lost evidence…
     expect(res.failures).toHaveLength(2);
     expect(res.failures.every((f) => f.reason === "error")).toBe(true);
-    expect(res.stats.failed_wiki_count).toBe(2);
+    expect(res.stats.attribution_failure_count).toBe(2);
+    // …but the wiki itself failed once, and is counted once.
+    expect(res.stats.failed_wiki_count).toBe(1);
+    expect(res.stats.unique_wiki_count).toBe(1);
+    expect(res.stats.wiki_binding_count).toBe(2);
   });
 
   it("truncates a very long engine error message", async () => {

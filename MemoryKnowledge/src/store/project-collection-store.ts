@@ -25,7 +25,9 @@ import {
   knowledgeProjectAsset,
 } from "../db/schema.js";
 import { genProjectCollectionId, genKnowledgeProjectId } from "./ids.js";
+import { DEFAULT_ASSET_VISIBILITY, isAssetVisibility } from "./types.js";
 import type {
+  AssetVisibility,
   IProjectCollectionStore,
   ProjectCollectionRow,
   CreateProjectCollectionInput,
@@ -91,7 +93,8 @@ export class SqliteProjectCollectionStore implements IProjectCollectionStore {
             name: input.name,
             description: input.description ?? null,
             ownerUserId: input.owner_user_id ?? null,
-            visibility: input.visibility ?? "team",
+            visibility: input.visibility ?? DEFAULT_ASSET_VISIBILITY,
+            serviceUrl: input.service_url ?? null,
             createdAt: ts,
             updatedAt: ts,
           })
@@ -189,6 +192,7 @@ export class SqliteProjectCollectionStore implements IProjectCollectionStore {
     if (patch.name !== undefined) set.name = patch.name;
     if (patch.description !== undefined) set.description = patch.description;
     if (patch.visibility !== undefined) set.visibility = patch.visibility;
+    if (patch.service_url !== undefined) set.serviceUrl = patch.service_url;
 
     this.db
       .update(knowledgeProjectCollection)
@@ -246,7 +250,7 @@ export class SqliteProjectCollectionStore implements IProjectCollectionStore {
             repositoryUrlsJson: serializeStringArray(input.repository_urls),
             tagsJson: serializeStringArray(input.tags),
             ownerUserId: input.owner_user_id ?? null,
-            visibility: input.visibility ?? "team",
+            visibility: input.visibility ?? DEFAULT_ASSET_VISIBILITY,
             createdAt: ts,
             updatedAt: ts,
           })
@@ -611,6 +615,15 @@ export class SqliteProjectCollectionStore implements IProjectCollectionStore {
 
 // ═══════════════════════ Mappers ═══════════════════════
 
+/**
+ * Coerce a persisted visibility string into the closed union. Rows written before
+ * the enum was enforced (or by a future/downgraded build) fall back to the default
+ * rather than leaking an unknown value into the API contract.
+ */
+function normalizeVisibility(value: string): AssetVisibility {
+  return isAssetVisibility(value) ? value : DEFAULT_ASSET_VISIBILITY;
+}
+
 function mapCollection(r: typeof knowledgeProjectCollection.$inferSelect): ProjectCollectionRow {
   return {
     collection_id: r.collectionId,
@@ -619,7 +632,8 @@ function mapCollection(r: typeof knowledgeProjectCollection.$inferSelect): Proje
     name: r.name,
     description: r.description ?? null,
     owner_user_id: r.ownerUserId ?? null,
-    visibility: r.visibility,
+    visibility: normalizeVisibility(r.visibility),
+    service_url: r.serviceUrl ?? null,
     created_at: r.createdAt,
     updated_at: r.updatedAt,
     deleted_at: r.deletedAt ?? null,
@@ -636,7 +650,7 @@ function mapProject(r: typeof knowledgeProject.$inferSelect): KnowledgeProjectRo
     repository_urls: parseStringArray(r.repositoryUrlsJson ?? null),
     tags: parseStringArray(r.tagsJson ?? null),
     owner_user_id: r.ownerUserId ?? null,
-    visibility: r.visibility,
+    visibility: normalizeVisibility(r.visibility),
     created_at: r.createdAt,
     updated_at: r.updatedAt,
     deleted_at: r.deletedAt ?? null,

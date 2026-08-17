@@ -55,11 +55,37 @@ export interface ProjectGroup {
   result_indexes: number[];
 }
 
+/**
+ * Search statistics.
+ *
+ * The binding graph is many-to-many: one wiki can be bound by several projects, and
+ * one project can bind several wikis. Counting "wikis" without saying *which* count
+ * is ambiguous, so each dimension is named explicitly:
+ *
+ *   wiki_binding_count        — Project↔Wiki binding rows in scope (10 projects each
+ *                               binding the same wiki → 10)
+ *   unique_wiki_count         — distinct wiki assets behind those bindings (→ 1)
+ *   searched_wiki_count       — distinct wikis the engine actually queried. A wiki
+ *                               shared by N projects is searched ONCE and counted once.
+ *   failed_wiki_count         — distinct wikis that could not be queried (counted once,
+ *                               however many projects bind them)
+ *   attribution_failure_count — `failures[]` length: one entry per (project, wiki), so
+ *                               a Harness can see exactly which projects lost evidence
+ *
+ * `wiki_count` is kept as a backward-compatible alias of `wiki_binding_count`.
+ */
 export interface CrossWikiSearchStats {
   project_count: number;
+  wiki_binding_count: number;
+  unique_wiki_count: number;
+  /** @deprecated Alias of `wiki_binding_count`; prefer the explicit field. */
   wiki_count: number;
+  /** Distinct wikis successfully queried — NOT incremented per owning project. */
   searched_wiki_count: number;
+  /** Distinct wikis that failed — NOT incremented per owning project. */
   failed_wiki_count: number;
+  /** `failures[]` length: per-(project, wiki) attribution entries. */
+  attribution_failure_count: number;
   candidate_count: number;
   returned_count: number;
   partial: boolean;
@@ -147,24 +173,32 @@ export class ProjectCollectionSearchService {
     const { collection, projects } = expanded;
     const targets: SearchTarget[] = [];
     const failures: WikiFailure[] = [];
-    let wikiCount = 0;
+    let wikiBindingCount = 0;
+    // Distinct wiki assets in scope, and the distinct ones that failed. Both are
+    // counted per ASSET, never per binding, so a wiki shared by ten projects
+    // contributes exactly one to each.
+    const scopedWikiIds = new Set<string>();
+    const failedWikiIds = new Set<string>();
 
     projects.forEach((entry, projectOrder) => {
       for (const asset of entry.assets) {
         // Phase 2 only queries wiki assets; a reserved `code_graph` binding is skipped
         // silently because it is not a failure of this query, just a different modality.
         if (asset.asset_type !== "wiki") continue;
-        wikiCount++;
+        wikiBindingCount++;
+        scopedWikiIds.add(asset.asset_id);
 
         const base = { project_id: entry.project.project_id, project_name: entry.project.name, asset_id: asset.asset_id };
         // Service-scoped lookup: a wiki deleted or belonging elsewhere resolves to null.
         const wiki = this.assetStore.getWikiById(params.serviceId, asset.asset_id);
         if (!wiki) {
           failures.push({ ...base, reason: "not_found" });
+          failedWikiIds.add(asset.asset_id);
           continue;
         }
         if (wiki.status !== "ready") {
           failures.push({ ...base, reason: "not_ready", status: wiki.status });
+          failedWikiIds.add(asset.asset_id);
           continue;
         }
         targets.push({
@@ -203,11 +237,15 @@ export class ProjectCollectionSearchService {
     }
 
     const candidates: RankedCandidate<KnowledgeEvidence>[] = [];
-    let searchedWikiCount = 0;
+    // Distinct wikis the engine actually returned for. Incremented from the unique
+    // response map, NOT once per owning project.
+    const searchedWikiIds = new Set<string>();
 
     for (const target of targets) {
       const error = errorByWiki.get(target.wikiId);
       if (error !== undefined) {
+        // One failure entry per (project, wiki) so attribution survives, but the
+        // wiki itself is only counted once in `failed_wiki_count`.
         failures.push({
           project_id: target.projectId,
           project_name: target.projectName,
@@ -215,9 +253,10 @@ export class ProjectCollectionSearchService {
           reason: "error",
           message: error.slice(0, 500),
         });
+        failedWikiIds.add(target.wikiId);
         continue;
       }
-      searchedWikiCount++;
+      searchedWikiIds.add(target.wikiId);
       const response = responseByWiki.get(target.wikiId);
       if (!response) continue;
 
@@ -291,9 +330,12 @@ export class ProjectCollectionSearchService {
         failures,
         stats: {
           project_count: projects.length,
-          wiki_count: wikiCount,
-          searched_wiki_count: searchedWikiCount,
-          failed_wiki_count: failures.length,
+          wiki_binding_count: wikiBindingCount,
+          unique_wiki_count: scopedWikiIds.size,
+          wiki_count: wikiBindingCount,
+          searched_wiki_count: searchedWikiIds.size,
+          failed_wiki_count: failedWikiIds.size,
+          attribution_failure_count: failures.length,
           candidate_count: fused.length,
           returned_count: results.length,
           partial: failures.length > 0,
