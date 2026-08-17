@@ -21,12 +21,18 @@ import {
   Tag,
   Text,
 } from 'tea-component';
-import { knowledgeApi, type KnowledgeEvidence } from '@/lib/knowledge-api';
+import {
+  knowledgeApi,
+  type AssetVisibility,
+  type KnowledgeEvidence,
+  type KnowledgeProjectDetail,
+} from '@/lib/knowledge-api';
 import { tea } from '@/lib/tea-bridge';
 import { MarkdownView } from '@/components/MarkdownView';
 import type { ProjectRow, UseProjectCollections } from './useProjectCollections';
 
 type ResultView = 'global' | 'grouped';
+const VISIBILITIES: AssetVisibility[] = ['team', 'private', 'restricted', 'agent', 'task'];
 
 export function CollectionDetailView({ store }: { store: UseProjectCollections }) {
   const { t } = useTranslation();
@@ -35,6 +41,8 @@ export function CollectionDetailView({ store }: { store: UseProjectCollections }
   const [projDesc, setProjDesc] = useState('');
   const [projRepos, setProjRepos] = useState('');
   const [projTags, setProjTags] = useState('');
+  const [projVisibility, setProjVisibility] = useState<AssetVisibility>('team');
+  const [editingProject, setEditingProject] = useState<KnowledgeProjectDetail | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [addExistingId, setAddExistingId] = useState('');
   const [bindTarget, setBindTarget] = useState<ProjectRow | null>(null);
@@ -67,12 +75,47 @@ export function CollectionDetailView({ store }: { store: UseProjectCollections }
         description: projDesc.trim() || undefined,
         repository_urls: projRepos.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
         tags: projTags.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
+        visibility: projVisibility,
       });
       setShowCreateProject(false);
       setProjName('');
       setProjDesc('');
       setProjRepos('');
       setProjTags('');
+      setProjVisibility('team');
+    } catch (err) {
+      tea.notify.error(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function beginEditProject(project: KnowledgeProjectDetail): void {
+    setEditingProject(project);
+    setProjName(project.name);
+    setProjDesc(project.description ?? '');
+    setProjRepos(project.repository_urls.join('\n'));
+    setProjTags(project.tags.join(', '));
+    setProjVisibility(project.visibility);
+  }
+
+  async function submitEditProject(): Promise<void> {
+    if (!editingProject || !projName.trim()) return;
+    setSubmitting(true);
+    try {
+      await store.updateProject(editingProject.project_id, {
+        name: projName.trim(),
+        description: projDesc.trim() || null,
+        repository_urls: projRepos.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
+        tags: projTags.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
+        visibility: projVisibility,
+      });
+      setEditingProject(null);
+      setProjName('');
+      setProjDesc('');
+      setProjRepos('');
+      setProjTags('');
+      setProjVisibility('team');
     } catch (err) {
       tea.notify.error(err);
     } finally {
@@ -168,6 +211,9 @@ export function CollectionDetailView({ store }: { store: UseProjectCollections }
       width: 260,
       render: (row: ProjectRow) => (
         <div className="_collections-actions">
+          <Button type="link" onClick={() => beginEditProject(row.project)}>
+            {t('collections.action.edit')}
+          </Button>
           <Button type="link" onClick={() => { setBindTarget(row); setBindWikiId(''); }}>
             {t('collections.detail.action.bindWiki')}
           </Button>
@@ -420,6 +466,15 @@ export function CollectionDetailView({ store }: { store: UseProjectCollections }
               <Form.Item label={t('collections.form.tags')}>
                 <Input value={projTags} onChange={setProjTags} placeholder={t('collections.form.listPlaceholder')} />
               </Form.Item>
+              <Form.Item label={t('collections.form.visibility')}>
+                <Select
+                  appearance="button"
+                  matchButtonWidth
+                  value={projVisibility}
+                  onChange={(v) => setProjVisibility(v as AssetVisibility)}
+                  options={VISIBILITIES.map((v) => ({ value: v, text: t(`collections.visibility.${v}`) }))}
+                />
+              </Form.Item>
             </Form>
           </Modal.Body>
           <Modal.Footer>
@@ -427,6 +482,42 @@ export function CollectionDetailView({ store }: { store: UseProjectCollections }
               {submitting ? t('collections.form.submitting') : t('collections.form.submit')}
             </Button>
             <Button type="weak" onClick={() => setShowCreateProject(false)}>{t('collections.form.cancel')}</Button>
+          </Modal.Footer>
+        </Modal>
+      )}
+
+      {editingProject && (
+        <Modal visible caption={t('collections.detail.action.editProject')} onClose={() => setEditingProject(null)}>
+          <Modal.Body>
+            <Form>
+              <Form.Item label={t('collections.form.name')} required>
+                <Input value={projName} onChange={setProjName} />
+              </Form.Item>
+              <Form.Item label={t('collections.form.description')}>
+                <Input multiline value={projDesc} onChange={setProjDesc} />
+              </Form.Item>
+              <Form.Item label={t('collections.form.repositoryUrls')}>
+                <Input multiline value={projRepos} onChange={setProjRepos} placeholder={t('collections.form.listPlaceholder')} />
+              </Form.Item>
+              <Form.Item label={t('collections.form.tags')}>
+                <Input value={projTags} onChange={setProjTags} placeholder={t('collections.form.listPlaceholder')} />
+              </Form.Item>
+              <Form.Item label={t('collections.form.visibility')}>
+                <Select
+                  appearance="button"
+                  matchButtonWidth
+                  value={projVisibility}
+                  onChange={(v) => setProjVisibility(v as AssetVisibility)}
+                  options={VISIBILITIES.map((v) => ({ value: v, text: t(`collections.visibility.${v}`) }))}
+                />
+              </Form.Item>
+            </Form>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button type="primary" disabled={!projName.trim() || submitting} onClick={() => void submitEditProject()}>
+              {submitting ? t('collections.form.submitting') : t('collections.form.submit')}
+            </Button>
+            <Button type="weak" onClick={() => setEditingProject(null)}>{t('collections.form.cancel')}</Button>
           </Modal.Footer>
         </Modal>
       )}

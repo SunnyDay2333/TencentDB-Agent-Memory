@@ -20,6 +20,8 @@ import type { PanelDeps } from '../../src/panel/panel-deps.js';
 
 let registeredPaths: Set<string>;
 let webClientSource: string;
+let collectionsPanelSource: string;
+let collectionDetailSource: string;
 
 beforeAll(() => {
   const deps = {} as PanelDeps;
@@ -33,6 +35,14 @@ beforeAll(() => {
 
   const here = dirname(fileURLToPath(import.meta.url));
   webClientSource = readFileSync(join(here, '..', '..', 'web', 'src', 'lib', 'knowledge-api.ts'), 'utf-8');
+  collectionsPanelSource = readFileSync(
+    join(here, '..', '..', 'web', 'src', 'pages', 'collections', 'CollectionsPage', 'components', 'CollectionsPanel.tsx'),
+    'utf-8',
+  );
+  collectionDetailSource = readFileSync(
+    join(here, '..', '..', 'web', 'src', 'pages', 'collections', 'CollectionsPage', 'components', 'CollectionDetailView.tsx'),
+    'utf-8',
+  );
 });
 
 /** Every `/project-collection/...` literal the web client posts to. */
@@ -93,5 +103,14 @@ describe('web client paths resolve to Panel routes', () => {
     expect(registeredPaths.has('/knowledge/allocate')).toBe(true);
     expect(registeredPaths.has('/knowledge/unbind')).toBe(true);
     expect([...registeredPaths].some((p) => p.includes('project-collection/allocate'))).toBe(false);
+  });
+
+  it('keeps the required list metrics and Project edit controls wired to real APIs', () => {
+    expect(collectionsPanelSource).toContain("t('collections.column.wikiCount')");
+    expect(collectionsPanelSource).toContain("t('collections.column.updatedAt')");
+    expect(collectionsPanelSource).toContain('editVisibility');
+    expect(collectionDetailSource).toContain('store.updateProject(');
+    expect(collectionDetailSource).toContain('projVisibility');
+    expect(webClientSource).toContain("panelPost('/project-collection/project/update'");
   });
 });

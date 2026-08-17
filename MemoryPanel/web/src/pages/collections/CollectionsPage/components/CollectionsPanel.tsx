@@ -41,6 +41,7 @@ export default function CollectionsPanel() {
   const [editing, setEditing] = useState<ProjectCollectionDetail | null>(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [editVisibility, setEditVisibility] = useState<AssetVisibility>('team');
 
   if (store.subView === 'detail') {
     return <CollectionDetailView store={store} />;
@@ -78,6 +79,7 @@ export default function CollectionsPanel() {
       await store.updateCollection(editing.collection_id, {
         name: editName.trim() || undefined,
         description: editDesc.trim() || null,
+        visibility: editVisibility,
       });
       setEditing(null);
     } catch (err) {
@@ -116,6 +118,12 @@ export default function CollectionsPanel() {
       render: (row: ProjectCollectionDetail) => (row.project_count ?? '—'),
     },
     {
+      key: 'unique_wiki_count',
+      header: t('collections.column.wikiCount'),
+      width: 100,
+      render: (row: ProjectCollectionDetail) => (row.unique_wiki_count ?? '—'),
+    },
+    {
       key: 'visibility',
       header: t('collections.column.visibility'),
       width: 110,
@@ -124,6 +132,13 @@ export default function CollectionsPanel() {
           {t(`collections.visibility.${row.visibility}`)}
         </Tag>
       ),
+    },
+    {
+      key: 'updated_at',
+      header: t('collections.column.updatedAt'),
+      width: 180,
+      render: (row: ProjectCollectionDetail) =>
+        row.updated_at ? new Date(row.updated_at).toLocaleString() : '—',
     },
     {
       key: 'actions',
@@ -146,6 +161,7 @@ export default function CollectionsPanel() {
               setEditing(row);
               setEditName(row.name);
               setEditDesc(row.description ?? '');
+              setEditVisibility(row.visibility);
             }}
           >
             {t('collections.action.edit')}
@@ -320,6 +336,15 @@ export default function CollectionsPanel() {
               </Form.Item>
               <Form.Item label={t('collections.form.description')}>
                 <Input multiline value={editDesc} onChange={setEditDesc} />
+              </Form.Item>
+              <Form.Item label={t('collections.form.visibility')}>
+                <Select
+                  appearance="button"
+                  matchButtonWidth
+                  value={editVisibility}
+                  onChange={(v) => setEditVisibility(v as AssetVisibility)}
+                  options={VISIBILITIES.map((v) => ({ value: v, text: t(`collections.visibility.${v}`) }))}
+                />
               </Form.Item>
             </Form>
           </Modal.Body>

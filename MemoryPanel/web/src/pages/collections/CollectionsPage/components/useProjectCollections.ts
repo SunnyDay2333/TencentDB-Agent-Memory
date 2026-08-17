@@ -74,7 +74,11 @@ export interface UseProjectCollections {
   createCollection: (input: { name: string; description?: string; visibility?: AssetVisibility }) => Promise<void>;
   updateCollection: (id: string, patch: { name?: string; description?: string | null; visibility?: AssetVisibility }) => Promise<void>;
   deleteCollection: (id: string, name: string) => Promise<void>;
-  createProject: (input: { name: string; description?: string; repository_urls?: string[]; tags?: string[] }) => Promise<void>;
+  createProject: (input: { name: string; description?: string; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility }) => Promise<void>;
+  updateProject: (
+    projectId: string,
+    patch: { name?: string; description?: string | null; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility },
+  ) => Promise<void>;
   deleteProject: (projectId: string, name: string) => Promise<void>;
   addExistingProject: (projectId: string) => Promise<void>;
   removeProjectFromCollection: (projectId: string, name: string) => Promise<void>;
@@ -293,7 +297,7 @@ export function useProjectCollections(): UseProjectCollections {
   );
 
   const createProject = useCallback(
-    async (input: { name: string; description?: string; repository_urls?: string[]; tags?: string[] }) => {
+    async (input: { name: string; description?: string; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility }) => {
       if (!activeTeamId || !detail) return;
       const project = await knowledgeApi.projectCollection.projectCreate(activeTeamId, input);
       // 新建即加入当前集合——用户在集合详情页点的"新建项目"，语义就是加进来。
@@ -311,6 +315,19 @@ export function useProjectCollections(): UseProjectCollections {
       if (!ok) return;
       await knowledgeApi.projectCollection.projectDelete(activeTeamId, projectId);
       tea.notify.success(t('collections.toast.projectDeleted'));
+      await Promise.all([refreshDetail(), reloadTeamProjects()]);
+    },
+    [activeTeamId, refreshDetail, reloadTeamProjects, t],
+  );
+
+  const updateProject = useCallback(
+    async (
+      projectId: string,
+      patch: { name?: string; description?: string | null; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility },
+    ) => {
+      if (!activeTeamId) return;
+      await knowledgeApi.projectCollection.projectUpdate(activeTeamId, projectId, patch);
+      tea.notify.success(t('collections.toast.projectUpdated'));
       await Promise.all([refreshDetail(), reloadTeamProjects()]);
     },
     [activeTeamId, refreshDetail, reloadTeamProjects, t],
@@ -462,6 +479,7 @@ export function useProjectCollections(): UseProjectCollections {
     updateCollection,
     deleteCollection,
     createProject,
+    updateProject,
     deleteProject,
     addExistingProject,
     removeProjectFromCollection,

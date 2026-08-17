@@ -306,6 +306,8 @@ export interface ProjectCollectionDetail {
   updated_at: string;
   /** 团队资产列表补充字段（team-assets join KS 时给出）。 */
   project_count?: number;
+  wiki_binding_count?: number;
+  unique_wiki_count?: number;
   meta_status?: string;
   ks_missing?: boolean;
 }
@@ -336,6 +338,8 @@ export interface KnowledgeProjectWithBindings extends KnowledgeProjectDetail {
 
 export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
   project_count: number;
+  wiki_binding_count: number;
+  unique_wiki_count: number;
   projects: KnowledgeProjectDetail[];
 }
 
@@ -603,6 +607,8 @@ export const knowledgeApi = {
         created_at: it.created_at ?? '',
         updated_at: it.updated_at ?? '',
         project_count: it.project_count,
+        wiki_binding_count: it.wiki_binding_count,
+        unique_wiki_count: it.unique_wiki_count,
         meta_status: it.meta_status,
         ks_missing: it.ks_missing,
       }));
