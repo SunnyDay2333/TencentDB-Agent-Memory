@@ -16,6 +16,11 @@ import { WikiService, type WikiWorker } from "./store/index.js";
 import { CodeGraphService, type CodeGraphWorker } from "./store/index.js";
 import { BuildQueue } from "./store/index.js";
 import {
+  SqliteProjectCollectionStore,
+  ProjectCollectionService,
+  type IProjectCollectionStore,
+} from "./store/index.js";
+import {
   createLlmBindingStore,
   resolveLlmConfig,
   type ILlmBindingStore,
@@ -61,6 +66,10 @@ export interface KnowledgeModule {
   cgService: CodeGraphService;
   wikiMgr: WikiSourceManager;
   store: IKnowledgeStore;
+  /** Composite-asset metadata store (project collections / projects / bindings). */
+  collectionStore: IProjectCollectionStore;
+  /** Composite-asset management service (CRUD + binding rules). */
+  collectionService: ProjectCollectionService;
   instancePool: CodeGraphInstancePool;
   /** Per-instance LLM routing binding (proxy/byo), keyed by service_id. */
   llmBindingStore: ILlmBindingStore;
@@ -81,6 +90,11 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
 
   // Store
   const store = new SqliteKnowledgeStore(db);
+
+  // Composite knowledge assets — a thin organisational layer over the same DB.
+  // It reuses `store` for wiki lookups so binding validation shares one source of truth.
+  const collectionStore = new SqliteProjectCollectionStore(db);
+  const collectionService = new ProjectCollectionService({ store: collectionStore, assetStore: store });
 
   // Per-instance LLM routing binding + resolver (proxy/byo → effective LlmConfig).
   // No binding → global LLM_MODE decides: 'custom' uses global LLM_* direct,
@@ -292,5 +306,16 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
   });
   autoSyncScheduler.start();
 
-  return { wikiService, cgService, wikiMgr, store, instancePool, llmBindingStore, autoSyncScheduler, autoSyncConfig };
+  return {
+    wikiService,
+    cgService,
+    wikiMgr,
+    store,
+    collectionStore,
+    collectionService,
+    instancePool,
+    llmBindingStore,
+    autoSyncScheduler,
+    autoSyncConfig,
+  };
 }

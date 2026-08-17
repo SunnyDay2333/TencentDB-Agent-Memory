@@ -22,6 +22,7 @@ import { createDb } from "./db/client.js";
 import { createKnowledgeModule } from "./module.js";
 import { createWikiRoutes } from "./routes/wiki.js";
 import { createCodeGraphRoutes } from "./routes/code-graph.js";
+import { createProjectCollectionRoutes } from "./routes/project-collection.js";
 import { createToolsRoutes } from "./routes/tools.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createLlmBindingRoutes } from "./routes/llm-binding.js";
@@ -72,6 +73,11 @@ export function createApp() {
     cgService: knowledgeModule.cgService,
     instancePool: knowledgeModule.instancePool,
     publicBaseUrl: config.publicBaseUrl,
+  }));
+
+  // project-collection — composite knowledge asset management (pc- / proj-)
+  api.route("/project-collection", createProjectCollectionRoutes({
+    collectionService: knowledgeModule.collectionService,
   }));
 
   // tools/list + tools/call — Agent self-discovery HTTP endpoints

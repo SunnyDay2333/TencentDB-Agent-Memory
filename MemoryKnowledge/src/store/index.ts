@@ -25,14 +25,50 @@ export type {
   SyncedWikiRef,
 } from "./types.js";
 
+export type {
+  IProjectCollectionStore,
+  ProjectCollectionRow,
+  CreateProjectCollectionInput,
+  ProjectCollectionPatch,
+  KnowledgeProjectRow,
+  CreateKnowledgeProjectInput,
+  KnowledgeProjectPatch,
+  ProjectAssetType,
+  ProjectAssetBindingRow,
+  CollectionProjectBindingRow,
+  PageOpts,
+} from "./types.js";
+
 export {
   genWikiId,
   genCodeGraphId,
+  genProjectCollectionId,
+  genKnowledgeProjectId,
   isWikiId,
   isCodeGraphId,
+  isProjectCollectionId,
+  isKnowledgeProjectId,
   WIKI_ID_PREFIX,
   CODE_GRAPH_ID_PREFIX,
+  PROJECT_COLLECTION_ID_PREFIX,
+  KNOWLEDGE_PROJECT_ID_PREFIX,
 } from "./ids.js";
+
+export { SqliteProjectCollectionStore } from "./project-collection-store.js";
+export { ProjectCollectionService, PROJECT_ASSET_TYPES } from "./project-collection-service.js";
+export type {
+  ProjectCollectionServiceOptions,
+  BindOutcome,
+  UnbindOutcome,
+  AssetUnbindOutcome,
+  ProjectWithAssets,
+} from "./project-collection-service.js";
+
+export type {
+  KnowledgeEvidence,
+  KnowledgeEvidenceSourceType,
+  WikiEvidenceMetadata,
+} from "./evidence.js";
 
 export { BuildQueue } from "./build-queue.js";
 export { SerialQueue } from "./serial-queue.js";

@@ -198,6 +198,145 @@ export interface SyncedWikiRef {
   team_id: string;
 }
 
+// ───────────────────────── Project Collection ─────────────────────────
+// Composite knowledge assets (cross-project design §7.1). Same tenancy contract
+// as the asset tables: `serviceId` is always the FIRST parameter, id-only reads
+// included, so a foreign tenant can never resolve another tenant's row.
+
+export interface ProjectCollectionRow {
+  collection_id: string;
+  service_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  owner_user_id: string | null;
+  visibility: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CreateProjectCollectionInput {
+  service_id: string;
+  team_id: string;
+  name: string;
+  description?: string | null;
+  owner_user_id?: string | null;
+  visibility?: string;
+}
+
+export interface ProjectCollectionPatch {
+  name?: string;
+  description?: string | null;
+  visibility?: string;
+}
+
+export interface KnowledgeProjectRow {
+  project_id: string;
+  service_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  repository_urls: string[];
+  tags: string[];
+  owner_user_id: string | null;
+  visibility: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CreateKnowledgeProjectInput {
+  service_id: string;
+  team_id: string;
+  name: string;
+  description?: string | null;
+  repository_urls?: string[];
+  tags?: string[];
+  owner_user_id?: string | null;
+  visibility?: string;
+}
+
+export interface KnowledgeProjectPatch {
+  name?: string;
+  description?: string | null;
+  repository_urls?: string[];
+  tags?: string[];
+  visibility?: string;
+}
+
+/** Asset kinds a Project can own. `code_graph` is modelled now, queried in a later phase. */
+export type ProjectAssetType = "wiki" | "code_graph";
+
+export interface ProjectAssetBindingRow {
+  project_id: string;
+  asset_type: ProjectAssetType;
+  asset_id: string;
+  created_at: string;
+}
+
+export interface CollectionProjectBindingRow {
+  collection_id: string;
+  project_id: string;
+  position: number;
+  created_at: string;
+}
+
+/** Pagination for collection/project listings. Defaults deliberately allow >10 projects. */
+export interface PageOpts {
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * Composite-asset metadata store. Kept separate from `IKnowledgeStore` so the
+ * wiki/code-graph contract stays untouched, but it follows the same rules:
+ * service-scoped everywhere, storage details never leak past this interface.
+ */
+export interface IProjectCollectionStore {
+  // ── Collection ──
+  createCollection(input: CreateProjectCollectionInput): CreateResult<ProjectCollectionRow>;
+  getCollectionById(serviceId: string, collectionId: string): ProjectCollectionRow | null;
+  listCollections(serviceId: string, teamId: string, opts?: PageOpts): ProjectCollectionRow[];
+  countCollections(serviceId: string, teamId: string): number;
+  updateCollection(
+    serviceId: string,
+    collectionId: string,
+    patch: ProjectCollectionPatch,
+  ): ProjectCollectionRow | null;
+  /** Hard-deletes the collection row and its project bindings. Bound wikis are untouched. */
+  deleteCollection(serviceId: string, collectionId: string): boolean;
+
+  // ── Project ──
+  createProject(input: CreateKnowledgeProjectInput): CreateResult<KnowledgeProjectRow>;
+  getProjectById(serviceId: string, projectId: string): KnowledgeProjectRow | null;
+  listProjects(serviceId: string, teamId: string, opts?: PageOpts): KnowledgeProjectRow[];
+  countProjects(serviceId: string, teamId: string): number;
+  updateProject(
+    serviceId: string,
+    projectId: string,
+    patch: KnowledgeProjectPatch,
+  ): KnowledgeProjectRow | null;
+  /** Hard-deletes the project row, its collection bindings and its asset bindings. */
+  deleteProject(serviceId: string, projectId: string): boolean;
+
+  // ── Collection ↔ Project ──
+  /** Idempotent: re-binding an existing pair returns `existed: true`, no duplicate row. */
+  bindProject(collectionId: string, projectId: string, position?: number): CreateResult<CollectionProjectBindingRow>;
+  unbindProject(collectionId: string, projectId: string): boolean;
+  /** Projects of a collection, service-scoped through the project rows. Stable order. */
+  listCollectionProjects(serviceId: string, collectionId: string): KnowledgeProjectRow[];
+  /** Collections a project belongs to, service-scoped through the collection rows. */
+  listProjectCollections(serviceId: string, projectId: string): ProjectCollectionRow[];
+  isProjectInCollection(collectionId: string, projectId: string): boolean;
+
+  // ── Project ↔ Asset ──
+  /** Idempotent on (project_id, asset_type, asset_id). */
+  bindAsset(projectId: string, assetType: ProjectAssetType, assetId: string): CreateResult<ProjectAssetBindingRow>;
+  unbindAsset(projectId: string, assetType: ProjectAssetType, assetId: string): boolean;
+  listProjectAssets(projectId: string, assetType?: ProjectAssetType): ProjectAssetBindingRow[];
+}
+
 // ───────────────────────── Store interface ─────────────────────────
 
 /**

@@ -43,9 +43,12 @@ export function createDb(opts: CreateDbOptions): { db: Db; raw: Database.Databas
 }
 
 /**
- * Run idempotent CREATE TABLE IF NOT EXISTS for all 4 tables + indexes.
+ * Run idempotent CREATE TABLE IF NOT EXISTS for every table + index.
  * Uses raw SQL for partial unique indexes (Drizzle schema definition generates them
  * via drizzle-kit, but for runtime we ensure tables exist).
+ *
+ * Safe to run repeatedly and safe on databases created before the composite-asset
+ * tables existed: everything is IF NOT EXISTS and no existing table is rewritten.
  */
 export function migrate(_db: Db, raw: Database.Database): void {
   raw.exec(`
@@ -150,6 +153,74 @@ export function migrate(_db: Db, raw: Database.Database): void {
       enabled        INTEGER NOT NULL DEFAULT 1,
       updated_at     TEXT NOT NULL
     );
+
+    -- ── Composite knowledge assets (cross-project design §7.1) ──
+    -- Added after the asset tables above; on an existing DB these four just get
+    -- created, nothing else is touched (idempotent for old databases).
+
+    CREATE TABLE IF NOT EXISTS knowledge_project_collection (
+      collection_id  TEXT PRIMARY KEY,
+      service_id     TEXT NOT NULL,
+      team_id        TEXT NOT NULL,
+      name           TEXT NOT NULL,
+      description    TEXT,
+      owner_user_id  TEXT,
+      visibility     TEXT NOT NULL DEFAULT 'team',
+      created_at     TEXT NOT NULL,
+      updated_at     TEXT NOT NULL,
+      deleted_at     TEXT
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_kpc_team_name
+      ON knowledge_project_collection(service_id, team_id, name)
+      WHERE deleted_at IS NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_kpc_team
+      ON knowledge_project_collection(service_id, team_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_project (
+      project_id           TEXT PRIMARY KEY,
+      service_id           TEXT NOT NULL,
+      team_id              TEXT NOT NULL,
+      name                 TEXT NOT NULL,
+      description          TEXT,
+      repository_urls_json TEXT,
+      tags_json            TEXT,
+      owner_user_id        TEXT,
+      visibility           TEXT NOT NULL DEFAULT 'team',
+      created_at           TEXT NOT NULL,
+      updated_at           TEXT NOT NULL,
+      deleted_at           TEXT
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_kproj_team_name
+      ON knowledge_project(service_id, team_id, name)
+      WHERE deleted_at IS NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_kproj_team
+      ON knowledge_project(service_id, team_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_collection_project (
+      collection_id TEXT NOT NULL,
+      project_id    TEXT NOT NULL,
+      position      INTEGER NOT NULL DEFAULT 0,
+      created_at    TEXT NOT NULL,
+      PRIMARY KEY (collection_id, project_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_kcp_project
+      ON knowledge_collection_project(project_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_project_asset (
+      project_id TEXT NOT NULL,
+      asset_type TEXT NOT NULL,
+      asset_id   TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, asset_type, asset_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_kpa_asset
+      ON knowledge_project_asset(asset_type, asset_id);
   `);
 
   // Column migrations — SQLite ALTER TABLE ADD COLUMN is not idempotent,

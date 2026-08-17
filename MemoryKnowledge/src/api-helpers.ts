@@ -4,7 +4,12 @@
  * Shared by all Hono route modules to keep the HTTP layer thin.
  */
 
-import type { CodeGraphRow, WikiRow } from "./store/index.js";
+import type {
+  CodeGraphRow,
+  WikiRow,
+  ProjectCollectionRow,
+  KnowledgeProjectRow,
+} from "./store/index.js";
 
 // ───────────────────────── IdFields ─────────────────────────
 
@@ -180,6 +185,62 @@ export function toCodeGraphDetail(row: CodeGraphRow): CodeGraphDetail {
     owner_user_id: row.owner_user_id,
     stats,
     last_sync_at: row.last_sync_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+// ───────────────────────── ProjectCollectionDetail ─────────────────────────
+
+export interface ProjectCollectionDetail {
+  collection_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  owner_user_id: string | null;
+  visibility: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function toProjectCollectionDetail(row: ProjectCollectionRow): ProjectCollectionDetail {
+  return {
+    collection_id: row.collection_id,
+    team_id: row.team_id,
+    name: row.name,
+    description: row.description,
+    owner_user_id: row.owner_user_id,
+    visibility: row.visibility,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+// ───────────────────────── KnowledgeProjectDetail ─────────────────────────
+
+export interface KnowledgeProjectDetail {
+  project_id: string;
+  team_id: string;
+  name: string;
+  description: string | null;
+  repository_urls: string[];
+  tags: string[];
+  owner_user_id: string | null;
+  visibility: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function toKnowledgeProjectDetail(row: KnowledgeProjectRow): KnowledgeProjectDetail {
+  return {
+    project_id: row.project_id,
+    team_id: row.team_id,
+    name: row.name,
+    description: row.description,
+    repository_urls: row.repository_urls,
+    tags: row.tags,
+    owner_user_id: row.owner_user_id,
+    visibility: row.visibility,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

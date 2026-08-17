@@ -1,16 +1,22 @@
 /**
- * Drizzle ORM schema — 4 SQLite tables for knowledge metadata.
+ * Drizzle ORM schema — SQLite tables for knowledge metadata.
  *
- * Tables:
+ * Asset tables:
  *   knowledge_code_graph       — code repo index metadata + status
  *   knowledge_wiki             — wiki knowledge base metadata + status
  *   knowledge_wiki_audit       — wiki state-change audit log (append-only)
  *   knowledge_code_graph_audit — code-graph state-change audit log
  *
+ * Composite-asset tables (cross-project design §7.1):
+ *   knowledge_project_collection — `pc-...` scope grouping several projects
+ *   knowledge_project            — `proj-...` logical owner of wiki/code-graph assets
+ *   knowledge_collection_project — Collection ↔ Project binding (many-to-many)
+ *   knowledge_project_asset      — Project ↔ wiki/code_graph asset binding
+ *
  * Soft-delete via `deleted_at` + partial unique index (WHERE deleted_at IS NULL).
  */
 
-import { sqliteTable, text, integer, uniqueIndex, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex, index, primaryKey } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ───────────────────────── knowledge_code_graph ─────────────────────────
@@ -138,6 +144,96 @@ export const llmBinding = sqliteTable("llm_binding", {
   updatedAt: text("updated_at").notNull(),
 });
 
+// ───────────────────────── knowledge_project_collection ─────────────────────────
+// Product concept "Workspace" → code name `ProjectCollection` (design §3.2).
+// A composite knowledge asset, NOT a Harness execution workspace.
+
+export const knowledgeProjectCollection = sqliteTable(
+  "knowledge_project_collection",
+  {
+    collectionId: text("collection_id").primaryKey(),
+    serviceId: text("service_id").notNull(),
+    teamId: text("team_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    ownerUserId: text("owner_user_id"),
+    visibility: text("visibility").notNull().default("team"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    // Reserved for a future soft-delete policy; MVP hard-deletes like wiki/code-graph.
+    deletedAt: text("deleted_at"),
+  },
+  (table) => [
+    uniqueIndex("idx_kpc_team_name")
+      .on(table.serviceId, table.teamId, table.name)
+      .where(sql`deleted_at IS NULL`),
+    index("idx_kpc_team").on(table.serviceId, table.teamId),
+  ],
+);
+
+// ───────────────────────── knowledge_project ─────────────────────────
+
+export const knowledgeProject = sqliteTable(
+  "knowledge_project",
+  {
+    projectId: text("project_id").primaryKey(),
+    serviceId: text("service_id").notNull(),
+    teamId: text("team_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** JSON string array; metadata only in this phase (no cloning happens here). */
+    repositoryUrlsJson: text("repository_urls_json"),
+    /** JSON string array. */
+    tagsJson: text("tags_json"),
+    ownerUserId: text("owner_user_id"),
+    visibility: text("visibility").notNull().default("team"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    deletedAt: text("deleted_at"),
+  },
+  (table) => [
+    uniqueIndex("idx_kproj_team_name")
+      .on(table.serviceId, table.teamId, table.name)
+      .where(sql`deleted_at IS NULL`),
+    index("idx_kproj_team").on(table.serviceId, table.teamId),
+  ],
+);
+
+// ───────────────────────── knowledge_collection_project ─────────────────────────
+// Normalised many-to-many: one Project can join several Collections.
+// No service_id column — tenancy is always resolved through the parent rows.
+
+export const knowledgeCollectionProject = sqliteTable(
+  "knowledge_collection_project",
+  {
+    collectionId: text("collection_id").notNull(),
+    projectId: text("project_id").notNull(),
+    position: integer("position").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.collectionId, table.projectId] }),
+    index("idx_kcp_project").on(table.projectId),
+  ],
+);
+
+// ───────────────────────── knowledge_project_asset ─────────────────────────
+// asset_type: 'wiki' (phase 2 queries it) | 'code_graph' (model reserved, phase 4).
+
+export const knowledgeProjectAsset = sqliteTable(
+  "knowledge_project_asset",
+  {
+    projectId: text("project_id").notNull(),
+    assetType: text("asset_type").notNull(),
+    assetId: text("asset_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.assetType, table.assetId] }),
+    index("idx_kpa_asset").on(table.assetType, table.assetId),
+  ],
+);
+
 // ───────────────────────── Type exports ─────────────────────────
 
 export type KnowledgeCodeGraph = typeof knowledgeCodeGraph.$inferSelect;
@@ -145,6 +241,10 @@ export type KnowledgeWiki = typeof knowledgeWiki.$inferSelect;
 export type KnowledgeWikiAudit = typeof knowledgeWikiAudit.$inferSelect;
 export type KnowledgeCodeGraphAudit = typeof knowledgeCodeGraphAudit.$inferSelect;
 export type LlmBinding = typeof llmBinding.$inferSelect;
+export type KnowledgeProjectCollection = typeof knowledgeProjectCollection.$inferSelect;
+export type KnowledgeProject = typeof knowledgeProject.$inferSelect;
+export type KnowledgeCollectionProject = typeof knowledgeCollectionProject.$inferSelect;
+export type KnowledgeProjectAsset = typeof knowledgeProjectAsset.$inferSelect;
 
 /** Data format version constants (reserved field). */
 export const CODE_DATA_VERSION = 0;
