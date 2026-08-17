@@ -92,6 +92,7 @@ function filterResourcesByCapabilities(
   return resources.filter((r) => {
     if (r.type === "wiki") return caps.llm_wiki !== false;
     if (r.type === "code-graph") return caps.code_graph !== false;
+    if (r.type === "project-collection") return caps.project_collection !== false;
     return true;
   });
 }
@@ -168,14 +169,18 @@ export function renderKnowledgeToolsBlock(
       // wiki 的 summary 是 LLM 依据页面标题生成的内容概述，是 agent 判断"该不该
       // 查这个 wiki"的唯一线索，必须保留。code-graph 的 summary 只是
       // "N 个文件、M 个符号节点"一类计数，对调用决策无帮助，不注入。
-      const summaryAttr = r.type === "wiki" ? attr("about", r.summary) : "";
+      // wiki 的 summary 是内容概述，是 agent 判断"该不该查"的唯一线索；
+      // project-collection 的 summary 同理（说明这个集合收录了哪些项目）。
+      // code-graph 的 summary 只是"N 个文件、M 个符号"计数，对调用决策无帮助。
+      const summaryAttr =
+        r.type === "wiki" || r.type === "project-collection" ? attr("about", r.summary) : "";
       return `<knowledge type="${r.type}" id="${r.knowledge_id}"\n  url="${r.service_url}"\n  name="${xmlAttrEscape(r.name)}"${matchAttr}${branchAttr}${summaryAttr} />`;
     })
     .join("\n\n");
 
   return [
     "<knowledge_tools>",
-    "**团队知识库资源**：code-graph 是仓库的预建代码索引（符号 / 调用图 / 结构），wiki 是工程设计文档。两类各有判据，见下。",
+    "**团队知识库资源**：code-graph 是仓库的预建代码索引（符号 / 调用图 / 结构），wiki 是工程设计文档，project-collection 是「一次查多个项目 wiki」的统一入口。三类各有判据，见下。",
     "",
     "## code-graph：何时调",
     "**前置条件**：资源的 match 与当前工作区对得上（比对 git remote / 仓库名）。对不上 → 该索引不是本仓的，用本地检索，不要试探性调用。",
@@ -196,8 +201,19 @@ export function renderKnowledgeToolsBlock(
     "问「为什么这么设计 / 背景与权衡 / 某概念在团队里的定义 / 历史决策与踩过的坑 / 这个模块的设计意图」时用它——这些答案在代码里找不到。",
     "代码怎么写的 → 用 code-graph；某段代码此刻的内容 → 读源码。",
     "",
+    "## project-collection（项目知识集）：何时调",
+    "它是一个**跨项目检索入口**，把多个 Project 的 wiki 聚在一起。与工作区无对应关系，**不需要锚点匹配**，按 about 属性判断内容是否相关。",
+    "凡是问题涉及**多个项目的横向对比或汇总**（「比较这些项目的 X」「哪些项目用了 Y」「各项目的 Z 分别是什么」），就调它的 `search_wikis`——**一次调用**即可覆盖集合内全部项目。",
+    "**不要**为此循环调用十次单 wiki 的 `wiki_search`：那样既慢，也拿不到跨项目的统一排名。只关心单个项目时，才用那个项目自己的 wiki 资源。",
+    "先 `list_projects` 可以看清集合里有哪些项目及其 wiki 绑定；不确定范围时先列再搜。",
+    "",
+    "返回的每条证据都带 project_id / project_name / asset_id(wiki) / location（页面路径）/ snippet，可直接引用并回查原页；",
+    "`fusion_score` 是跨 wiki 的统一排名分（RRF），`raw_score` 只在**同一个 wiki 内**有可比性，**不要拿不同 wiki 的 raw_score 互相比较**。",
+    "`failures` 列出未能参与检索的 wiki（不存在 / 未就绪 / 查询出错），`stats.partial=true` 表示结果不完整——如实说明，不要当成「该项目没有相关内容」。",
+    "服务只返回证据，不产出结论；对比与归纳由你完成。",
+    "",
     "## 意图 → 起手",
-    "架构 / 熟悉项目 → explore（一次返回沿途源码）；X 在哪 → search；只要单个符号的定义 → node；谁调用 X / X 调了谁 → callers / callees；改 X 的影响面 → search 后 impact；为什么这么设计 → wiki search 后 read_page。",
+    "架构 / 熟悉项目 → explore（一次返回沿途源码）；X 在哪 → search；只要单个符号的定义 → node；谁调用 X / X 调了谁 → callers / callees；改 X 的影响面 → search 后 impact；为什么这么设计 → wiki search 后 read_page；多个项目横向对比 → project-collection 的 search_wikis（一次调用，别循环单 wiki）。",
     "组合：重构评估 = search → callers → impact。",
     "explore / node 返回的源码是逐字的，**不必对同一处再 Read 一遍**（除了上面那种要确认最新内容的情况）。",
     "",
@@ -229,6 +245,7 @@ export function renderKnowledgeToolsBlock(
     "- tool_name 与 tools/list 返回的 name **完全一致**，不加前缀。params 必须是 JSON 对象，无参也传 {}。",
     "- 找文件用 explore / search（query 直接支持文件名，如 \"session-manager.ts\"）；files 只用于一次性总览目录结构，每个资源每会话最多一次。",
     "- wiki 先 search 命中再 read_page，不要全量 list_pages。",
+    "- project-collection 只有 list_projects / search_wikis 两个只读工具；创建、绑定、删除等管理动作不对 Agent 开放，调用会被拒绝。",
     "- 多个资源可并行发起，无需串行等待。同一调用连续失败 2 次即放弃，回退本地检索。",
     "- 响应格式统一为 {code, message, data}，code=0 表示成功。",
     "</knowledge_tools>\n",

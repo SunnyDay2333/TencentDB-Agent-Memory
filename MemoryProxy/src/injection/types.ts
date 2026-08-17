@@ -285,6 +285,8 @@ export interface AssetCapabilityFlags {
   llm_wiki: boolean;
   code_graph: boolean;
   chat_memory: boolean;
+  /** 项目知识集（复合知识资产）。meta 侧 asset_type = project_collection。 */
+  project_collection: boolean;
 }
 
 export interface PrewarmInput {
