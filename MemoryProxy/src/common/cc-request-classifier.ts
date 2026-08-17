@@ -18,7 +18,7 @@
  *   docs/design/2026-07-30-cc-request-routing-plan.md
  */
 
-export type CcRequestKind = "main" | "fork" | "sidequery";
+export type CcRequestKind = "main" | "fork" | "sidequery" | "auxiliary";
 
 /**
  * 根据 Anthropic 请求 body 判定请求类型。

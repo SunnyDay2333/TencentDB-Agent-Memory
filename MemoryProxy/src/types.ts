@@ -835,6 +835,9 @@ export interface RawYamlConfig {
   admin?: {
     apiKey?: string;
   };
+  memCommand?: Partial<MemCommandConfig>;
+  ccRequestRouting?: Partial<CcRequestRoutingConfig>;
+  workbuddyRequestRouting?: Partial<WorkbuddyRequestRoutingConfig>;
 }
 
 /** request event — written when a request is intercepted (metadata only, no messages). */
@@ -846,6 +849,8 @@ export interface RequestLogEntry {
   sessionKey?: string; // conversationId || keyId — per-conversation isolation key
   upstreamUrl: string;
   stream: boolean;
+  /** Proxy-local trace id used to correlate pipeline and request logs. */
+  traceId?: string;
   temperature?: number;
   maxTokens?: number;
   routedFrom?: string;     // original model if routing was applied

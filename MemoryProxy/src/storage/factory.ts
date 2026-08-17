@@ -86,6 +86,7 @@ let _cosBackend: CosLikeBackend | null = null;
  * null 表示 submodule 未加载或不可用 —— cos 分支会走降级链。
  */
 let _kernelStsFactory: ((opts: KernelStsCosOptions) => CosLikeBackend) | null = null;
+const OPTIONAL_COST_GUARD_MODULE = "@context-proxy/cost-guard";
 
 /**
  * 进程启动时调用一次 —— 做 cost-guard 的 dynamic import 后走同步 getProxyStorage。
@@ -99,7 +100,9 @@ export async function initProxyStorage(config: StorageConfig): Promise<ProxyStor
   if (_instance) return _instance;
   if (config.backend === "cos") {
     try {
-      const mod = await import("@context-proxy/cost-guard");
+      // Keep the optional closed-source package out of static module resolution so
+      // the OSS build typechecks even when the submodule is intentionally absent.
+      const mod = await import(OPTIONAL_COST_GUARD_MODULE);
       if (typeof mod.openKernelStsCosBackend === "function") {
         _kernelStsFactory = mod.openKernelStsCosBackend as (opts: KernelStsCosOptions) => CosLikeBackend;
       } else {
