@@ -21,6 +21,7 @@
 import { Hono } from "hono";
 
 import type { WorkspaceService, WorkspaceRetriever } from "../store/index.js";
+import type { RepositoryProfileService } from "../retrieval/index.js";
 import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
 import {
   ASSET_VISIBILITIES,
@@ -44,6 +45,11 @@ export interface WorkspaceRouteDeps {
   workspaceService: WorkspaceService;
   /** Optional so management routes can be mounted without the query engine in tests. */
   workspaceRetriever?: WorkspaceRetriever;
+  /**
+   * Optional so management routes can be mounted without the retrieval layer. When
+   * absent, `repository/profile/refresh` reports 503 rather than pretending to succeed.
+   */
+  repositoryProfileService?: RepositoryProfileService;
   /**
    * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
    * Persisted as the Workspace's `service_url` on create so the control plane can
@@ -145,7 +151,7 @@ function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutc
 
 export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
   const app = new Hono();
-  const { workspaceService, workspaceRetriever, publicBaseUrl } = deps;
+  const { workspaceService, workspaceRetriever, repositoryProfileService, publicBaseUrl } = deps;
 
   // ═══════════════════ Cross-repository wiki search ═══════════════════
 
@@ -487,8 +493,56 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
 
     const ok = workspaceService.deleteRepository(serviceId, repositoryId);
-    if (!ok) return c.json(wrapError(404, "knowledge repository not found"), 404);
+    if (!ok) return c.json(wrapError(404, "repository not found"), 404);
     return c.json(wrapOk({ repository_id: repositoryId, deleted: true }));
+  });
+
+  /**
+   * Explicit routing-profile refresh.
+   *
+   * Profiles are normally refreshed automatically on create / metadata update /
+   * bind / unbind. This endpoint exists for the case the automatic path cannot cover
+   * today: a wiki was re-ingested and its page titles changed, which is an
+   * asset-side event the Workspace layer does not observe. It is also the repair
+   * path when a profile has drifted for any other reason.
+   */
+  app.post("/repository/profile/refresh", async (c) => {
+    if (!repositoryProfileService) {
+      return c.json(wrapError(503, "repository profile refresh is not available"), 503);
+    }
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+
+    // Either refresh one repository, or fan out from a wiki to every repository that
+    // binds it — one wiki can back many repositories and they all go stale together.
+    const wikiId = body.wiki_id;
+    if (wikiId !== undefined) {
+      if (!isValidIdSegment(wikiId)) return c.json(wrapError(400, "wiki_id is invalid"), 400);
+      if (!isWikiId(wikiId)) return badPrefix("wiki_id", "wiki-");
+      const refreshed = await repositoryProfileService.refreshForWiki(serviceId, wikiId);
+      return c.json(wrapOk({ wiki_id: wikiId, refreshed_repository_count: refreshed }));
+    }
+
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) {
+      return c.json(wrapError(400, "either repository_id or wiki_id is required"), 400);
+    }
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    const profile = await repositoryProfileService.refresh(serviceId, repositoryId);
+    if (!profile) return c.json(wrapError(404, "repository not found"), 404);
+    return c.json(
+      wrapOk({
+        repository_id: profile.repositoryId,
+        name: profile.name,
+        tags: profile.tags,
+        wiki_titles: profile.wikiTitles,
+        wiki_page_hint_count: profile.wikiPageHints.length,
+        search_text_length: profile.searchText.length,
+        updated_at: profile.updatedAt,
+      }),
+    );
   });
 
   // ═══════════════════ Workspace ↔ Repository binding ═══════════════════

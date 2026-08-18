@@ -11,7 +11,7 @@
 | --- | --- |
 | **LLM-Wiki** | 上传/拉取文档 → LLM 抽取结构化页面 → FTS5 全文检索 + 知识图谱 |
 | **Code-Graph** | `git clone` 仓库 → CodeGraph 索引（符号、调用、文件树）→ 探索查询 |
-| **Project Collection**（项目知识集） | 把多个 Project 组织成一个复合知识资产，一次请求跨全部 Project 的 Wiki 检索，RRF 融合排名 + 可追溯证据 |
+| **Workspace**（跨仓库知识工作区） | 把一个团队的多个 Repository 组织成复合知识资产。Agent 一次提问，服务端自动路由到最相关的若干仓库、只检索它们的 Wiki，再统一重排，返回带仓库出处的可追溯证据 |
 | **Auto-Sync**（可选） | 定时扫描 code-graph，FIFO 队列 + worker pool 自动拉取 git 更新并重建索引。默认关闭，见 `docs/data-flow.md` §9。 |
 | **Tools** | `POST /v3/tools/list`、`/v3/tools/call`，供 Agent / Kernel 自发现调用 |
 | **状态回调** | ingest/sync 完成后回调 Panel（`TMC_CALLBACK_URL`），再写远端 meta / knowledge |
@@ -32,8 +32,10 @@ MemoryKnowledge/
 │   ├── engines/
 │   │   ├── wiki/           # ingest-v2、索引、图谱搜索
 │   │   └── code/           # CodeGraph bridge
+│   ├── retrieval/          # 检索大脑：repository-profile / repository-retriever
+│   │                       #   reranker / workspace-retriever / evidence / config
 │   ├── store/              # SQLite（Drizzle）+ 构建队列 + llm_binding
-│   │                       #   workspace-{store,service,search}.ts + rrf.ts
+│   │                       #   workspace-{store,service}.ts
 │   ├── source-fetcher/     # Git 拉取
 │   ├── mcp/                # MCP stdio（转发到本机 HTTP API）
 │   ├── db/                 # schema / client
@@ -98,42 +100,73 @@ pnpm test
 pnpm build        # tsdown → dist/
 ```
 
-## Project Collection（跨项目 Wiki）
+## Workspace（跨仓库知识工作区）
 
-把「十个相关项目的十个 Wiki」组织成一个可一次检索的复合知识资产。产品上叫**项目知识集**，代码里叫 `Workspace`——它不是 Harness 的执行工作区。
+把「一个团队的十几个仓库文档」组织成一个 Agent 可以**一次提问**的复合知识资产。
+Workspace 只是知识组织 + 检索范围，**不是** Harness 的执行工作区，也不对应任何工作目录。
 
 ```text
-Workspace (ws-)          一次可统一查询的范围
-└── KnowledgeRepository (repo-)     Wiki 等资产的逻辑归属
-    └── Wiki (wiki-)             复用现有单 Wiki 引擎，索引不合并
+Team
+└── Workspace (ws-)              一个团队内的跨仓库知识范围
+    └── Repository (repo-)       一个软件仓库
+        ├── Wiki (wiki-)         绑定已有资产，复用现有单 Wiki 引擎，索引不合并
+        └── CodeGraph (cg-)      绑定已有资产（本阶段不做跨仓库代码推理）
 ```
 
 | 概念 | 代码类型 | ID 前缀 | Metadata `asset_type` | Knowledge entity `type` |
 | --- | --- | --- | --- | --- |
-| 项目知识集 | `Workspace` | `ws-` | `workspace` | `workspace` |
-| 项目 | `KnowledgeRepository` | `repo-` | — | — |
+| 知识工作区 | `Workspace` | `ws-` | `workspace` | `workspace` |
+| 仓库 | `WorkspaceRepository` | `repo-` | — | — |
 
-一个 Project 可绑定多个 Wiki，一个 Project 也可加入多个 Collection；删除 Collection/Project **只删绑定关系，不删原 Wiki**。
+一个 Repository 可绑定多个 Wiki，也可同时加入多个 Workspace；删除 Workspace / Repository
+**只删绑定关系，不删原 Wiki / CodeGraph 资产**。
 
-### 管理接口（15 个，均为 POST）
+> TypeScript 里用 `WorkspaceRepository` 而不是 `Repository`，避免和 git 库的
+> `Repository` 类型撞名；对外 UI / API 一律简称 Repository。
+
+### 管理接口（16 个，均为 POST）
 
 ```text
 /v3/workspace/create | get | list | update | delete
-/v3/workspace/project/create | get | list | update | delete
-/v3/workspace/project/bind | unbind        # Collection ↔ Project
-/v3/workspace/asset/bind   | unbind        # Project ↔ Wiki
-/v3/workspace/wiki/search                  # 跨项目检索
+/v3/workspace/repository/create | get | list | update | delete
+/v3/workspace/repository/bind | unbind        # Workspace ↔ Repository
+/v3/workspace/repository/profile/refresh      # 重建路由用的 Repository Profile
+/v3/workspace/asset/bind   | unbind           # Repository ↔ Wiki / CodeGraph
+/v3/workspace/wiki/search                     # 跨仓库检索
 ```
 
 约定：
 
 - 每个请求都要 `x-tdai-service-id` 头；创建与绑定类接口还要 body 里的 `team_id`；
-- ID 按各自命名空间校验——前缀写错是 **400**，格式正确但跨租户/跨团队是 **404**（不暴露资源是否存在）；
+- ID 按各自命名空间校验——前缀写错是 **400**，格式正确但跨租户 / 跨团队是 **404**（不暴露资源是否存在）；
 - `visibility` 只接受 `private` / `team` / `restricted` / `agent` / `task`，默认 `team`；
-- 绑定 Wiki 要求 Wiki 与 Project 同 `service_id` 且同 `team_id`；
-- `asset_type=code_graph` 已在数据模型中预留，但本阶段绑定返回 400。
+- 绑定资产要求资产与 Repository 同 `service_id` 且同 `team_id`；`wiki` 与 `code_graph`
+  走同一条绑定路径，各自校验 `wiki-` / `cg-` 命名空间。
 
-### 跨项目搜索
+### 检索链路
+
+```text
+query
+  → 载入 Workspace
+  → RepositoryRetriever         判断该去哪几个仓库查
+  → Top-K Repositories
+  → 解析这些仓库绑定的 Wiki 资产
+  → 并行单 Wiki 检索（复用现有引擎，索引不合并）
+  → Evidence 归一化
+  → Global Reranker             产生跨仓库可比的统一排序
+  → Top-N Evidence
+```
+
+**路由由服务端负责**。Agent 只问一次，不需要先列仓库、自己判断、再循环调用十次单 Wiki 搜索。
+
+路由打分对象是每个仓库的 **Repository Profile**：仓库名 + 描述 + 标签 + 绑定的 Wiki 名 +
+Wiki 页面标题。它是确定性生成的（不调 LLM），只收录标题一类的轻量元数据，**不复制 Wiki 正文**，
+各字段长度都有服务端上限——它的唯一职责是回答「这个问题该优先去哪些仓库搜」。
+Profile 在仓库创建 / 元数据更新 / 绑定 / 解绑时自动刷新；Wiki 重新 ingest 属于资产侧事件，
+Workspace 层观察不到，用 `repository/profile/refresh` 显式刷新（传 `wiki_id` 可一次刷新绑定该 Wiki 的全部仓库）。
+
+若某个 query 在所有仓库 Profile 上都没有词面命中，则按 Workspace 顺序确定性地退化选取前 N 个仓库，
+并在 `stats.routing_fallback=true` 中如实标记——兜底不会被包装成一次自信的路由决策。
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8421/v3/workspace/wiki/search \
@@ -141,39 +174,66 @@ curl -sS -X POST http://127.0.0.1:8421/v3/workspace/wiki/search \
   -H 'x-tdai-service-id: <service_id>' \
   -d '{
         "workspace_id": "ws-4a7b2c31",
-        "query": "比较这些项目的文档切分方法",
+        "query": "JWT token 是怎么校验的",
         "limit": 20
       }'
 ```
 
-可选：`repository_ids`（子集，必须属于该 Collection，否则 400）、`per_wiki_limit`、`concurrency`。`limit` / `per_wiki_limit` / `concurrency` 都在服务端 clamp，不信任客户端取值。
+可选 `repository_ids`（子集，必须属于该 Workspace，否则 400）。
+`repository_limit` / `per_wiki_limit` / `retrieval_mode` / `debug` 属于**内部/调试参数**，
+一律在服务端 clamp；并发、超时等基础设施参数只读服务端配置，不接受请求覆盖——
+否则同一个问题两次调用可能得到不同的排序。
 
-**排名**：不同 Wiki 的 BM25 分数不可横向比较，因此用 Reciprocal Rank Fusion 融合（固定 `k = 60`，不作为请求参数暴露）。每条证据同时给出：
+**排名**：不同 Wiki 的 BM25 分数彼此不可比，所以最终顺序由 reranker 重新判定。每条证据都写明每个分数的含义：
 
 | 字段 | 含义 |
 | --- | --- |
-| `raw_score` | 本 Wiki 内的 BM25 分（仅供诊断，**不可跨 Wiki 比较**） |
+| `repository_score` | 所属仓库对本 query 的路由分（`exhaustive` 模式下为 null，因为没有跑路由） |
 | `local_rank` | 本 Wiki 内的 1-based 排名 |
-| `fusion_score` | 唯一可用于跨 Wiki 全局排序的分数 |
+| `raw_score` | 本 Wiki 内的 BM25 分，**仅供诊断，不可跨 Wiki 比较**，也不用于最终排序 |
+| `rerank_score` | LLM 语义重排分；`ranking_source` 不是 `llm` 时为 `null` |
+| `ranking_score` | 实际决定最终顺序的分数 |
+| `ranking_source` | `llm`（语义重排）或 `fallback`（确定性兜底） |
 
-每条证据还带 `repository_id` / `repository_name` / `asset_id` / `location` / `snippet`，可回读原页面。`snippet` 直接来自检索引擎，不由 LLM 生成——本服务只返回证据，不产出结论。
+Reranker 复用现有的按 `service_id` 解析的 `llm_binding`，不引入第二套凭据链路；批量打分、
+严格 JSON 输出、稳定 candidate id、超时与候选数/字符预算齐全。**任何一种失败都退化为确定性排序**
+（仓库路由分 + 本地排名先验），并且兜底不会伪装成语义分：此时 `rerank_score` 为 `null`，
+`ranking_source` 为 `fallback`。
+
+> 早期版本用跨 Wiki RRF 产出 `fusion_score`，但候选 key 里含 Wiki 身份，同一候选不可能出现在两个
+> 排名列表中，所谓「融合」实际只是 local rank 的换算，并不是相关度信号。该字段已删除。
 
 **统计字段**（绑定关系是多对多，所以每个计数都写明数的是什么）：
 
 | 字段 | 含义 |
 | --- | --- |
-| `wiki_binding_count` | Project↔Wiki 绑定行数（10 个 Project 绑同一个 Wiki → 10） |
+| `workspace_repository_count` | Workspace 内的仓库数（路由的全集） |
+| `repository_candidate_count` | 路由打分过的仓库数 |
+| `selected_repository_count` | 实际打开的仓库数（`routed` 模式下通常远小于全集——这正是路由的意义） |
+| `wiki_binding_count` | 被选中仓库内的 Repository↔Wiki 绑定行数（10 个仓库绑同一个 Wiki → 10） |
 | `unique_wiki_count` | 去重后的 Wiki 数（同例 → 1） |
 | `searched_wiki_count` | 实际查询过的**唯一** Wiki 数（共享 Wiki 只查一次、只计一次） |
 | `failed_wiki_count` | 查询失败的**唯一** Wiki 数 |
-| `attribution_failure_count` | `failures[]` 长度，按 (project, wiki) 归属，便于定位哪些项目缺证据 |
-| `wiki_count` | `wiki_binding_count` 的向后兼容别名（已废弃） |
+| `attribution_failure_count` | `failures[]` 长度，按 (repository, wiki) 归属，便于定位哪些仓库缺证据 |
+| `candidate_count` / `reranked_candidate_count` / `returned_count` | 重排前候选数 / 重排后候选数 / 实际返回条数 |
+| `routing_fallback` | 路由是否退化为默认选择 |
+| `retrieval_mode` | `routed`（默认）或 `exhaustive`（基线/调试） |
+| `ranking_source` | 最终顺序由 `llm` 还是 `fallback` 产生 |
+| `routing_latency_ms` / `retrieval_latency_ms` / `rerank_latency_ms` / `total_latency_ms` | 分阶段耗时 |
 
-**部分失败即成功**：某个 Wiki 不存在 / 未 ready / 查询抛错时，它进 `failures[]`，其余项目照常返回，`stats.partial=true`。空 Collection 与「没有任何 ready Wiki」都返回结构完整的空结果，不返回错误——调用方要能区分「没查到」和「查不了」。
+`debug: true` 时额外返回 `debug.selected_repositories`（含 `routing_score` 与命中的 Profile 字段）；
+普通 Agent 请求不会收到这块内容。
+
+**部分失败即成功**：某个 Wiki 不存在 / 未 ready / 超时 / 查询抛错时，它进 `failures[]`，其余仓库
+照常返回，`stats.partial=true`。空 Workspace 与「没有任何 ready Wiki」都返回结构完整的空结果，
+不返回错误——调用方要能区分「没查到」和「查不了」。
+
+**穷举模式**：`retrieval_mode: "exhaustive"` 会打开 Workspace 内的全部 Wiki。它保留下来是为了做
+基线对比和排障，**不是生产路径**；仓库数量少时也不会偷偷切回穷举，路由永远走同一条代码路径。
 
 ### Agent 自发现
 
-Project Collection 是正式知识资产，`/v3/tools/list` 认 `ws-` 前缀：
+Workspace 是正式知识资产，`/v3/tools/list` 认 `ws-` 前缀：
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8421/v3/tools/list \
@@ -183,13 +243,37 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/list \
 
 curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
   -H 'content-type: application/json' -H 'x-tdai-service-id: <service_id>' \
-  -d '{"knowledge_id":"ws-4a7b2c31","tool_name":"search_wikis","params":{"query":"chunking"}}'
+  -d '{"knowledge_id":"ws-4a7b2c31","tool_name":"search_wikis","params":{"query":"JWT 校验"}}'
 ```
 
 只读白名单之外的工具名（含全部管理动作）一律 403。MCP stdio 侧对应两个工具：
 `workspace_list_repositories`、`workspace_wiki_search`。
 
-跨项目问题应当**一次** `search_wikis`，而不是循环调用十次单 Wiki `wiki_search`。
+`search_wikis` 只接受 `query` / `repository_ids` / `limit`——检索基础设施参数不对 Agent 开放。
+跨仓库问题应当**一次** `search_wikis`，而不是循环调用十次单 Wiki `wiki_search`。
+
+> **本阶段没有做的事**：Repository 可以绑定 CodeGraph，数据模型与接口已经打通，但**跨仓库的代码
+> 推理（跨仓调用图、跨仓影响面、包依赖推断、图路由）尚未实现**，也没有任何 Agent 工具声称提供它。
+> 需要查代码时仍然使用对应仓库自己的 code-graph 资源。
+
+### 检索相关服务端配置
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `KNOWLEDGE_WORKSPACE_ROUTING_TOP_K` | `3` | 一次检索最多打开几个仓库 |
+| `KNOWLEDGE_WORKSPACE_ROUTING_FALLBACK_LIMIT` | `3` | 无词面命中时的兜底选取数 |
+| `KNOWLEDGE_WORKSPACE_WIKI_CONCURRENCY` | `4` | 并行 Wiki 检索数 |
+| `KNOWLEDGE_WORKSPACE_WIKI_TIMEOUT_MS` | `10000` | 单个 Wiki 的检索超时 |
+| `KNOWLEDGE_WORKSPACE_PER_WIKI_LIMIT` | `10` | 每个 Wiki 取多少候选 |
+| `KNOWLEDGE_WORKSPACE_RESULT_LIMIT` | `20` | 默认返回条数 |
+| `KNOWLEDGE_WORKSPACE_RERANK_ENABLED` | `true` | 关闭后直接使用确定性排序 |
+| `KNOWLEDGE_WORKSPACE_RERANK_MAX_CANDIDATES` | `60` | 送进 LLM 的最大候选数 |
+| `KNOWLEDGE_WORKSPACE_RERANK_BATCH_SIZE` | `30` | 单次 LLM 调用的候选数 |
+| `KNOWLEDGE_WORKSPACE_RERANK_TIMEOUT_MS` | `15000` | 整个重排阶段的超时 |
+| `KNOWLEDGE_WORKSPACE_RERANK_CHAR_BUDGET` | `24000` | 单批候选文本的字符预算 |
+| `KNOWLEDGE_WORKSPACE_PROFILE_MAX_WIKI_TITLES` | `20` | Profile 收录的 Wiki 名数量上限 |
+| `KNOWLEDGE_WORKSPACE_PROFILE_MAX_PAGE_HINTS` | `60` | Profile 收录的页面标题数量上限 |
+| `KNOWLEDGE_WORKSPACE_PROFILE_MAX_SEARCH_TEXT_CHARS` | `4000` | Profile 检索文本的字符上限 |
 
 ## 可选：ClickHouse 工具调用埋点
 

@@ -79,6 +79,7 @@ export function createApp() {
   api.route("/workspace", createWorkspaceRoutes({
     workspaceService: knowledgeModule.workspaceService,
     workspaceRetriever: knowledgeModule.workspaceRetriever,
+    repositoryProfileService: knowledgeModule.repositoryProfileService,
     publicBaseUrl: config.publicBaseUrl,
   }));
 

@@ -126,7 +126,14 @@ $EDITOR .env       # 填入两组 LLM 参数（memory 组 + proxy 组）
 
 - Agent 可以搜索、阅读、查 callers / callees，也可以在改代码前先做 impact analysis。
 
+- **Workspace** 把一个团队的多个 Repository（及其 Wiki / CodeGraph）组织成一个可以整体提问的知识范围。
+  Agent 拿到的是一个 Workspace 资产，而不是十几个分散的 Wiki：它只问一次，服务端自动判断这个问题
+  该去哪几个仓库查、只检索那几个仓库的 Wiki，再把候选证据统一重排，返回带仓库出处、可回读原页的证据。
+  当前阶段 Workspace 只做**文档**的跨仓库检索；Repository 已经可以绑定 CodeGraph，但**跨仓库的代码推理尚未提供**。
+  详见 [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区)。
+
 > Wiki 不让 Agent 先读完所有文件目录再开工。CodeGraph 不只告诉它“代码在这”，还告诉它“改了可能影响哪”。
+> Workspace 则不让 Agent 为了一个问题去循环搜十几个仓库的文档。
 
 ### 🛡️ 一个由人掌握的团队记忆面板
 

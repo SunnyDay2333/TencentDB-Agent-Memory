@@ -215,8 +215,13 @@ describe("Agent self-discovery through the real server", () => {
       "list_repositories",
       "search_wikis",
     ]);
-    // No tool claims cross-repository code reasoning, which does not exist yet.
-    expect(JSON.stringify(res.body)).not.toMatch(/code[_-]?graph/i);
+    // Listing a repository's bound CodeGraph asset is fine — that binding is real.
+    // What must NOT exist is a tool offering cross-repository CODE reasoning, which
+    // this phase does not implement.
+    const toolNames: string[] = res.body.data.tools.map((t: any) => t.name);
+    for (const name of toolNames) {
+      expect(name).not.toMatch(/code|graph|symbol|caller|callee|impact/i);
+    }
   });
 
   it("tools/call rejects a non-whitelisted tool with 403", async () => {

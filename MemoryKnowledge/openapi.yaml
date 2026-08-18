@@ -4,8 +4,8 @@ info:
   description: |
     Standalone knowledge service for Code-Graph + LLM-Wiki + Workspace.
     Provides 28 single-asset endpoints for managing and querying code repositories
-    and wiki knowledge bases, plus 15 Workspace endpoints for organising
-    several repositories and searching all of their wikis in one call.
+    and wiki knowledge bases, plus 16 Workspace endpoints for organising several
+    repositories and searching the right ones in a single call.
 
     ## Multi-tenancy (001)
 
@@ -24,31 +24,70 @@ info:
     |--------------------|-----------------|----------|------------------|
     | LLM-Wiki           | `wiki_id`       | `wiki-`  | `wiki-9c1f2ba0`  |
     | Code-Graph         | `code_graph_id` | `cg-`    | `cg-7e3d1099`    |
-    | Workspace | `workspace_id` | `ws-`    | `ws-4a7b2c31`    |
-    | Knowledge Repository  | `repository_id`    | `repo-`  | `repo-51d0e8fa`  |
+    | Workspace          | `workspace_id`  | `ws-`    | `ws-4a7b2c31`    |
+    | Repository         | `repository_id` | `repo-`  | `repo-51d0e8fa`  |
 
     Every id is `<prefix>` + 8 chars of `[0-9a-z]`. Ids are validated against their
     own namespace: a well-formed id with the WRONG prefix returns **400**, while a
     correctly-shaped id belonging to another tenant/team returns **404** with a
     generic body so existence cannot be probed.
 
-    ## Workspace (cross-repository Wiki)
+    ## Workspace (cross-repository knowledge)
 
-    A `Workspace` (`ws-`) groups several `KnowledgeRepository`s (`repo-`), and
-    each repository binds one or more wiki assets. `POST /workspace/wiki/search`
-    queries every bound wiki through the existing single-wiki engine under bounded
-    concurrency and fuses the per-wiki rankings with **Reciprocal Rank Fusion**
-    (fixed `k = 60`, not a request parameter).
+    The domain model is:
 
-    Raw BM25 scores from different indexes are NOT comparable, so every evidence item
-    carries three separate numbers:
+    ```
+    Team
+     └── Workspace            (ws-)    a Team's multi-repository knowledge scope
+          └── Repository      (repo-)  one software repository
+               ├── Wiki       (wiki-)  bound existing asset
+               └── CodeGraph  (cg-)    bound existing asset
+    ```
 
-    - `raw_score` — the engine's own score inside its wiki (diagnostic only);
+    A Repository may belong to several Workspaces and may bind several Wikis. A
+    Workspace is a knowledge organisation and retrieval scope — it does not run an
+    Agent and is not a working directory.
+
+    ### How `POST /workspace/wiki/search` works
+
+    ```
+    query → RepositoryRetriever → Top-K repositories → their Wiki assets
+          → parallel wiki search → evidence normalisation → global reranker → Top-N
+    ```
+
+    The server does the routing. An Agent asks the Workspace one question; it never
+    lists repositories, decides for itself and loops single-wiki search. Routing scores
+    a deterministic per-repository profile (name, description, tags, bound wiki names,
+    wiki page titles) with FTS5/BM25 and opens only the top few repositories. When a
+    query matches no profile, a deterministic fallback selects the first N repositories
+    in workspace order and the response sets `stats.routing_fallback: true`.
+
+    ### Scores
+
+    Scores from different wiki indexes are not comparable, so each evidence item states
+    exactly what each number means:
+
+    - `repository_score` — how well the owning REPOSITORY matched the query (routing);
     - `local_rank` — 1-based rank inside its own wiki;
-    - `fusion_score` — the ONLY field valid for cross-wiki ordering.
+    - `raw_score` — the engine's own BM25 score, a LOCAL DIAGNOSTIC ONLY;
+    - `rerank_score` — semantic relevance from the LLM reranker; `null` unless
+      `ranking_source` is `llm`;
+    - `ranking_score` — the score the final ordering used;
+    - `ranking_source` — `llm` or `fallback`.
 
-    Deleting a Workspace or a Repository removes binding rows only; the bound
-    `wiki-` assets are never deleted.
+    There is no `fusion_score`. Earlier builds exposed a cross-wiki Reciprocal Rank
+    Fusion score, but candidate keys embedded the wiki identity so no candidate ever
+    appeared in two ranked lists; the value was a relabelling of local rank rather than
+    a relevance signal, and it has been removed.
+
+    ### Retrieval mode
+
+    `retrieval_mode` defaults to `routed`. `exhaustive` opens every wiki in the
+    Workspace and is provided as a benchmark baseline and debugging aid — it is not the
+    production path, and routing is never silently skipped for a small Workspace.
+
+    Deleting a Workspace or a Repository removes binding rows only; the bound `wiki-`
+    and `cg-` assets are never deleted.
 
     ## Response Envelope
 
@@ -72,8 +111,8 @@ tags:
     description: Code repository indexing and structured code queries.
   - name: Workspace
     description: >-
-      Composite knowledge assets — group repositories, bind wiki assets to them, and
-      search every wiki in the workspace with one request.
+      Composite knowledge assets — group repositories, bind existing Wiki and CodeGraph
+      assets to them, and search the relevant repositories' wikis with one request.
   - name: Tools
     description: >-
       Agent self-discovery. `tools/list` reports the read-only tools available for a
@@ -1081,6 +1120,50 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /workspace/repository/profile/refresh:
+    post:
+      tags: [Workspace]
+      summary: Rebuild a repository's routing profile
+      description: |
+        Regenerates the deterministic routing profile (name, description, tags, bound
+        wiki names, wiki page titles) that `workspace/wiki/search` routes on.
+
+        Profiles refresh automatically when a repository is created, when its metadata
+        changes, and when an asset is bound or unbound. This endpoint covers the case
+        the automatic path cannot see: a wiki was re-ingested and its page titles
+        changed, which is an asset-side event the Workspace layer does not observe. It
+        is also the repair path for a profile that has drifted.
+
+        Pass `repository_id` to refresh one repository, or `wiki_id` to refresh every
+        repository that binds that wiki — one wiki can back many repositories and they
+        all go stale together.
+      operationId: refreshRepositoryProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of `repository_id` / `wiki_id`.
+              properties:
+                repository_id:
+                  type: string
+                  pattern: "^repo-[0-9a-z]{8}$"
+                wiki_id:
+                  type: string
+                  pattern: "^wiki-[0-9a-z]{8}$"
+      responses:
+        '200':
+          description: Refreshed
+        '400':
+          description: Neither id supplied, or a wrong-prefix id
+        '404':
+          description: Repository not found
+        '503':
+          description: The retrieval layer is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
   /workspace/repository/bind:
     post:
       tags: [Workspace]
@@ -1248,7 +1331,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CrossWikiSearchRequest'
+              $ref: '#/components/schemas/WorkspaceSearchRequest'
       responses:
         '200':
           description: Success (including empty and partial-failure results)
@@ -1587,7 +1670,7 @@ components:
         user_id:
           type: string
 
-    CrossWikiSearchRequest:
+    WorkspaceSearchRequest:
       type: object
       required: [workspace_id, query]
       properties:
@@ -1611,21 +1694,34 @@ components:
           default: 20
           minimum: 1
           maximum: 200
-          description: Global cap after fusion. Clamped server-side.
+          description: Max evidence items returned. Clamped server-side.
+        repository_limit:
+          type: integer
+          default: 3
+          minimum: 1
+          maximum: 50
+          description: >-
+            INTERNAL/DEBUG. Routing Top-K override. Clamped to server config; not part
+            of the Agent-facing tool surface.
         per_wiki_limit:
           type: integer
           default: 10
           minimum: 1
           maximum: 50
-          description: Candidates taken from each wiki. Clamped server-side.
-        concurrency:
-          type: integer
-          default: 4
-          minimum: 1
-          maximum: 10
           description: >-
-            Max wikis queried at once. Clamped server-side — the client value is
-            never trusted as sent.
+            INTERNAL/DEBUG. Candidates taken from each wiki before reranking. Clamped
+            server-side.
+        retrieval_mode:
+          type: string
+          enum: [routed, exhaustive]
+          default: routed
+          description: >-
+            INTERNAL/DEBUG. `exhaustive` opens every wiki in the Workspace and exists as
+            a benchmark baseline; production traffic uses `routed`.
+        debug:
+          type: boolean
+          default: false
+          description: Attach `debug.selected_repositories` to the response.
 
     KnowledgeEvidence:
       type: object
@@ -1639,7 +1735,10 @@ components:
           type: string
         source_type:
           type: string
-          enum: [wiki, code]
+          enum: [wiki, code_graph]
+          description: >-
+            `wiki` today. `code_graph` reuses this exact envelope once cross-repository
+            code evidence lands.
         asset_id:
           type: string
           description: The `wiki-` id this evidence came from.
@@ -1650,6 +1749,13 @@ components:
           description: Stable, re-readable page reference (e.g. `wiki/concepts/indexing.md`).
         snippet:
           type: string
+        repository_score:
+          type: number
+          nullable: true
+          description: >-
+            Routing score of the owning repository for THIS query. Comparable between
+            repositories within one response; null in `exhaustive` mode, where no
+            routing ran.
         local_rank:
           type: integer
           description: 1-based rank inside its OWN wiki.
@@ -1657,11 +1763,25 @@ components:
           type: number
           nullable: true
           description: >-
-            BM25 score inside its own index. Diagnostic only — NOT comparable across
-            wikis.
-        fusion_score:
+            BM25 score inside its own index. A LOCAL DIAGNOSTIC ONLY — NOT comparable
+            across wikis, and never used for the returned ordering.
+        rerank_score:
           type: number
-          description: RRF score; the only field valid for cross-wiki ordering.
+          nullable: true
+          description: >-
+            Semantic relevance of this candidate to the query, from the LLM reranker.
+            Null whenever `ranking_source` is `fallback` — a deterministic heuristic is
+            never reported as a semantic score.
+        ranking_score:
+          type: number
+          description: >-
+            The score the final ordering actually used. Equals `rerank_score` under
+            `llm`; under `fallback` it is a deterministic blend of repository routing
+            score and a local-rank prior.
+        ranking_source:
+          type: string
+          enum: [llm, fallback]
+          description: Which component produced `ranking_score`.
         metadata:
           type: object
           properties:
@@ -1679,28 +1799,34 @@ components:
     WorkspaceSearchStats:
       type: object
       description: >-
-        The binding graph is many-to-many, so each count says explicitly what it
-        counts.
+        The binding graph is many-to-many, so each count says explicitly what it counts.
       properties:
-        repository_count:
+        workspace_repository_count:
           type: integer
-          description: Repositories in scope after any `repository_ids` filter.
+          description: >-
+            Repositories in scope — the routing universe, after any `repository_ids`
+            filter.
+        repository_candidate_count:
+          type: integer
+          description: Repositories the router scored.
+        selected_repository_count:
+          type: integer
+          description: >-
+            Repositories actually opened. In `routed` mode this is normally far smaller
+            than `workspace_repository_count`; that is the point of routing.
         wiki_binding_count:
           type: integer
           description: >-
-            Repository↔Wiki binding rows in scope. Ten repositories binding the same wiki → 10.
+            Repository↔Wiki binding rows inside the SELECTED repositories. Ten
+            repositories binding the same wiki → 10.
         unique_wiki_count:
           type: integer
           description: Distinct wiki assets behind those bindings. Same example → 1.
-        wiki_count:
-          type: integer
-          deprecated: true
-          description: Backward-compatible alias of `wiki_binding_count`.
         searched_wiki_count:
           type: integer
           description: >-
-            Distinct wikis the engine actually queried. A wiki shared by N repositories is
-            searched ONCE and counted once.
+            Distinct wikis the engine actually queried. A wiki shared by N repositories
+            is searched ONCE and counted once.
         failed_wiki_count:
           type: integer
           description: >-
@@ -1709,17 +1835,65 @@ components:
         attribution_failure_count:
           type: integer
           description: >-
-            Length of `failures[]`: one entry per (repository, wiki), so a caller can see
-            exactly which repositories lost evidence.
+            Length of `failures[]`: one entry per (repository, wiki), so a caller can
+            see exactly which repositories lost evidence.
         candidate_count:
           type: integer
-          description: Deduped candidates before the global `limit` truncation.
+          description: Evidence candidates produced before reranking and the `limit` cut.
+        reranked_candidate_count:
+          type: integer
+          description: Candidates that survived reranking and the `limit` cut.
         returned_count:
           type: integer
-          description: Items actually returned in `results` after the `limit` cut.
+          description: Items actually returned in `results`.
         partial:
           type: boolean
           description: True when `failures[]` is non-empty.
+        routing_fallback:
+          type: boolean
+          description: >-
+            True when the query matched no repository profile and the deterministic
+            fallback selected the repositories. A fallback is never reported as a
+            confident routing decision.
+        retrieval_mode:
+          type: string
+          enum: [routed, exhaustive]
+          description: Which strategy ran.
+        ranking_source:
+          type: string
+          enum: [llm, fallback]
+          description: Which component produced the final ordering.
+        routing_latency_ms:
+          type: integer
+        retrieval_latency_ms:
+          type: integer
+        rerank_latency_ms:
+          type: integer
+        total_latency_ms:
+          type: integer
+
+    WorkspaceSearchDebug:
+      type: object
+      description: >-
+        Present only when the request sets `debug: true`. A plain Agent request never
+        receives it.
+      properties:
+        selected_repositories:
+          type: array
+          items:
+            type: object
+            properties:
+              repository_id:
+                type: string
+              repository_name:
+                type: string
+              routing_score:
+                type: number
+              matched_fields:
+                type: array
+                items:
+                  type: string
+                  enum: [name, tags, description, wiki]
 
     WorkspaceSearchResponse:
       type: object
@@ -1737,7 +1911,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KnowledgeEvidence'
-          description: Globally fused, ordered by `fusion_score` with a deterministic tie-break.
+          description: >-
+            Ordered by `ranking_score`, descending. See `ranking_source` for which
+            component produced that ordering.
         groups:
           type: array
           description: Per-repository view; `result_indexes` point into `results`.
@@ -1768,7 +1944,7 @@ components:
                 type: string
               reason:
                 type: string
-                enum: [not_found, not_ready, error]
+                enum: [not_found, not_ready, error, timeout]
               message:
                 type: string
                 description: Present for `error`; truncated engine message.
@@ -1777,6 +1953,8 @@ components:
                 description: Present for `not_ready`; the wiki status that blocked the query.
         stats:
           $ref: '#/components/schemas/WorkspaceSearchStats'
+        debug:
+          $ref: '#/components/schemas/WorkspaceSearchDebug'
 
     # ── Wiki Schemas ──
 

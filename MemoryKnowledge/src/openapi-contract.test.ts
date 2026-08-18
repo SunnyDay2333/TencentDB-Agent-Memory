@@ -35,6 +35,7 @@ const WORKSPACE_PATHS = [
   "/workspace/repository/list",
   "/workspace/repository/update",
   "/workspace/repository/delete",
+  "/workspace/repository/profile/refresh",
   "/workspace/repository/bind",
   "/workspace/repository/unbind",
   "/workspace/asset/bind",
@@ -49,7 +50,7 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(doc.paths["/code-graph/search"]).toBeDefined();
   });
 
-  it("documents all 15 workspace endpoints as POST", () => {
+  it("documents all 16 workspace endpoints as POST", () => {
     for (const path of WORKSPACE_PATHS) {
       expect(doc.paths[path], `missing ${path}`).toBeDefined();
       expect(doc.paths[path].post, `${path} should be POST`).toBeDefined();
@@ -85,24 +86,54 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     // Every evidence field the design mandates must be described.
     for (const field of [
       "repository_id", "repository_name", "source_type", "asset_id", "title",
-      "location", "snippet", "local_rank", "raw_score", "fusion_score", "metadata",
+      "location", "snippet", "repository_score", "local_rank", "raw_score",
+      "rerank_score", "ranking_score", "ranking_source", "metadata",
     ]) {
       expect(s.KnowledgeEvidence.properties[field], `evidence.${field}`).toBeDefined();
     }
+    // The retired RRF field must not be documented anywhere in the spec.
+    expect(s.KnowledgeEvidence.properties.fusion_score).toBeUndefined();
+    expect(s.KnowledgeEvidence.properties.source_type.enum).toEqual(["wiki", "code_graph"]);
+    expect(s.KnowledgeEvidence.properties.ranking_source.enum).toEqual(["llm", "fallback"]);
   });
 
   it("documents the disambiguated statistics fields", () => {
     const props = doc.components.schemas.WorkspaceSearchStats.properties;
     for (const field of [
-      "repository_count", "wiki_binding_count", "unique_wiki_count",
-      "searched_wiki_count", "failed_wiki_count", "attribution_failure_count",
-      "candidate_count", "returned_count", "partial",
+      "workspace_repository_count", "repository_candidate_count", "selected_repository_count",
+      "wiki_binding_count", "unique_wiki_count", "searched_wiki_count", "failed_wiki_count",
+      "attribution_failure_count", "candidate_count", "reranked_candidate_count",
+      "returned_count", "partial", "routing_fallback", "retrieval_mode", "ranking_source",
     ]) {
       expect(props[field], `stats.${field}`).toBeDefined();
       expect(props[field].description ?? "", `stats.${field} needs a description`).not.toBe("");
     }
-    // The ambiguous legacy name stays, but marked deprecated.
-    expect(props.wiki_count.deprecated).toBe(true);
+    // Latency fields are self-describing but must all be present.
+    for (const field of [
+      "routing_latency_ms", "retrieval_latency_ms", "rerank_latency_ms", "total_latency_ms",
+    ]) {
+      expect(props[field], `stats.${field}`).toBeDefined();
+    }
+    // The ambiguous prototype alias is gone, not deprecated-but-kept.
+    expect(props.wiki_count).toBeUndefined();
+    expect(props.repository_count).toBeUndefined();
+  });
+
+  it("documents the debug block as opt-in", () => {
+    const debug = doc.components.schemas.WorkspaceSearchDebug;
+    expect(debug).toBeDefined();
+    expect(debug.properties.selected_repositories).toBeDefined();
+    expect(doc.components.schemas.WorkspaceSearchResponse.properties.debug).toBeDefined();
+    expect(doc.components.schemas.WorkspaceSearchRequest.properties.debug).toBeDefined();
+  });
+
+  it("keeps retrieval infrastructure knobs marked internal", () => {
+    const props = doc.components.schemas.WorkspaceSearchRequest.properties;
+    for (const field of ["repository_limit", "per_wiki_limit", "retrieval_mode"]) {
+      expect(props[field].description, field).toMatch(/INTERNAL/);
+    }
+    // `concurrency` is server configuration and must not be a request field at all.
+    expect(props.concurrency).toBeUndefined();
   });
 
   it("pins visibility to the closed enum", () => {
@@ -119,10 +150,21 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(props.summary).toBeDefined();
   });
 
-  it("explains RRF and the id namespaces in the description", () => {
-    expect(doc.info.description).toContain("Reciprocal Rank Fusion");
-    expect(doc.info.description).toContain("k = 60");
-    expect(doc.info.description).toContain("`ws-`");
-    expect(doc.info.description).toContain("`repo-`");
+  it("explains routing, the score fields and the id namespaces in the description", () => {
+    const description = doc.info.description;
+    expect(description).toContain("RepositoryRetriever");
+    expect(description).toContain("routing_fallback");
+    expect(description).toContain("ranking_source");
+    expect(description).toContain("`ws-`");
+    expect(description).toContain("`repo-`");
+    // The retired scheme is called out as removed, and never presented as current.
+    expect(description).toContain("There is no `fusion_score`");
+  });
+
+  it("never presents cross-repository CodeGraph reasoning as available", () => {
+    const spec = JSON.stringify(doc);
+    for (const claim of ["cross-repository call graph", "cross-repository impact", "GraphRAG"]) {
+      expect(spec.toLowerCase()).not.toContain(claim.toLowerCase());
+    }
   });
 });

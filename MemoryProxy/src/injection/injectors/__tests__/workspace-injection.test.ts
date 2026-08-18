@@ -1,5 +1,5 @@
 /**
- * Project Collection injection into `<knowledge_tools>`.
+ * Workspace injection into `<knowledge_tools>`.
  *
  * This is the last link in the chain: a collection can be created, registered and
  * bound to an Agent, but unless the Proxy lists it in the system prompt with the
@@ -71,7 +71,7 @@ describe("capability flags", () => {
   });
 });
 
-describe("renderKnowledgeToolsBlock — project collection resource tag", () => {
+describe("renderKnowledgeToolsBlock — workspace resource tag", () => {
   it("renders type, id, url, name and about", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
     expect(block).toContain('<knowledge type="workspace" id="ws-4a7b2c31"');
@@ -104,11 +104,28 @@ describe("renderKnowledgeToolsBlock — project collection resource tag", () => 
     expect(block).toContain("不要");
   });
 
-  it("warns that raw_score is not comparable across wikis", () => {
+  it("explains what each score means and which ones are not comparable", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
-    expect(block).toContain("fusion_score");
+    expect(block).toContain("ranking_score");
+    expect(block).toContain("ranking_source");
+    expect(block).toContain("repository_score");
     expect(block).toContain("raw_score");
     expect(block).toContain("partial");
+    expect(block).toContain("routing_fallback");
+    // The retired RRF score must not be described to an Agent as if it still existed.
+    expect(block).not.toContain("fusion_score");
+    expect(block).not.toContain("RRF");
+  });
+
+  it("tells the agent the server does the routing, so it must not loop repositories", () => {
+    const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
+    expect(block).toContain("服务端会自己决定去哪几个仓库查");
+    expect(block).toMatch(/不要.*循环调用单 wiki 搜索/);
+  });
+
+  it("does not claim cross-repository code reasoning that does not exist", () => {
+    const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
+    expect(block).toContain("跨仓库的代码推理尚未提供");
   });
 
   it("states that management tools are not available to the agent", () => {

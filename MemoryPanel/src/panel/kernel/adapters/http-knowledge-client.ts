@@ -41,8 +41,8 @@ import type {
   WorkspaceRepositoryCreateInput,
   RepositoryBindResult,
   AssetBindResult,
-  CrossWikiSearchInput,
-  CrossWikiSearchResult,
+  WorkspaceSearchInput,
+  WorkspaceSearchResult,
 } from '../ports/knowledge-client-port.js';
 
 export interface KnowledgeClientConfig {
@@ -344,18 +344,22 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
   }
 
   /**
-   * 跨项目 Wiki 检索。不透传 concurrency —— 那是服务端安全阈值，不给前端调。
+   * Workspace 跨仓库 Wiki 检索。
+   *
+   * 只透传 query / repository_ids / limit / debug。并发、每 Wiki 候选数、路由宽度、
+   * 检索模式都是 Knowledge Service 的服务端配置，不经 Panel 转发——否则同一个问题
+   * 两次调用可能得到不同的排序。
    */
   async workspaceWikiSearch(
     workspaceId: string,
-    input: CrossWikiSearchInput,
-  ): Promise<CrossWikiSearchResult> {
+    input: WorkspaceSearchInput,
+  ): Promise<WorkspaceSearchResult> {
     return this.post('/v3/workspace/wiki/search', {
       workspace_id: workspaceId,
       query: input.query,
       repository_ids: input.repository_ids,
       limit: input.limit,
-      per_wiki_limit: input.per_wiki_limit,
+      ...(input.debug ? { debug: true } : {}),
     });
   }
 }

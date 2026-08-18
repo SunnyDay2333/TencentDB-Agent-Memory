@@ -247,7 +247,10 @@ export function WorkspaceDetailView({ store }: { store: UseWorkspaces }) {
             {t('workspaces.search.scores', {
               rank: ev.local_rank,
               raw: ev.raw_score === null ? '—' : ev.raw_score.toFixed(4),
-              fusion: ev.fusion_score.toFixed(6),
+              ranking: ev.ranking_score.toFixed(4),
+              // Naming the source keeps a deterministic fallback from reading like a
+              // semantic relevance judgement.
+              source: t(`workspaces.search.rankingSource.${ev.ranking_source}`),
             })}
           </Text>
           <Text theme="label" className="_workspaces-evidence-wiki">
@@ -339,7 +342,7 @@ export function WorkspaceDetailView({ store }: { store: UseWorkspaces }) {
               <div className="_workspaces-search-stats">
                 <Text theme="label">
                   {t('workspaces.search.stats', {
-                    repositories: result.stats.repository_count,
+                    repositories: result.stats.selected_repository_count,
                     wikis: result.stats.unique_wiki_count,
                     searched: result.stats.searched_wiki_count,
                     returned: result.stats.returned_count,
@@ -349,6 +352,11 @@ export function WorkspaceDetailView({ store }: { store: UseWorkspaces }) {
                   <Tag theme="warning" variant="soft" size="sm">{t('workspaces.search.partial')}</Tag>
                 )}
               </div>
+
+              {/* 路由退化不是"没有结果"，而是"服务端没判断出该查哪"——必须区分开说。 */}
+              {result.stats.routing_fallback && (
+                <Text theme="warning">{t('workspaces.search.routingFallback')}</Text>
+              )}
 
               {result.failures.length > 0 && (
                 <div className="_workspaces-failures">

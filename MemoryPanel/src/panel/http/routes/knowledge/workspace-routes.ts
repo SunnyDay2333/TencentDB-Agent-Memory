@@ -509,7 +509,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     );
   });
 
-  // ═══════════════ 跨项目检索 ═══════════════
+  // ═══════════════ 跨仓库检索 ═══════════════
 
   api.post(`${P}/wiki/search`, mw, async (c) => {
     const ctx = buildCtx(c);
@@ -530,8 +530,10 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
         query,
         repository_ids: repositoryIds.length > 0 ? repositoryIds : undefined,
         limit: typeof body.limit === 'number' ? body.limit : undefined,
-        per_wiki_limit: typeof body.per_wiki_limit === 'number' ? body.per_wiki_limit : undefined,
-        // concurrency 不透传：服务端安全阈值，不给前端调。
+        // 控制台需要看到"为什么选了这几个仓库"，所以放行 debug；
+        // 其余检索基础设施参数（并发 / 每 Wiki 候选数 / 路由宽度 / 检索模式）
+        // 都是 KS 服务端配置，不透传。
+        debug: body.debug === true,
       }),
     );
   });

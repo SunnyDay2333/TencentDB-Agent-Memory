@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import {
   knowledgeApi,
   type AssetVisibility,
-  type CrossWikiSearchResult,
+  type WorkspaceSearchResult,
   type WorkspaceRepositoryDetail,
   type WorkspaceDetail,
   type WorkspaceWithRepositories,
@@ -64,7 +64,7 @@ export interface UseWorkspaces {
   setSearchRepositoryIds: (ids: string[]) => void;
   searchLimit: number;
   setSearchLimit: (n: number) => void;
-  searchResult: CrossWikiSearchResult | null;
+  searchResult: WorkspaceSearchResult | null;
   searching: boolean;
   searchError: string | null;
   runSearch: () => Promise<void>;
@@ -130,7 +130,7 @@ export function useWorkspaces(): UseWorkspaces {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRepositoryIds, setSearchRepositoryIds] = useState<string[]>([]);
   const [searchLimit, setSearchLimit] = useState(20);
-  const [searchResult, setSearchResult] = useState<CrossWikiSearchResult | null>(null);
+  const [searchResult, setSearchResult] = useState<WorkspaceSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 

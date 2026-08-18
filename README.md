@@ -124,7 +124,17 @@ Existing information → Reusable memory assets → Fewer turns → Less rework 
 
 - Agents can search, read, inspect callers/callees, and perform impact analysis before modifying code.
 
+- **Workspace** groups a team's repositories — and the Wiki / CodeGraph assets bound to each — into one
+  knowledge scope an Agent can question as a whole. The Agent is handed a single Workspace asset rather
+  than a dozen scattered wikis: it asks once, and the server works out which repositories the question
+  belongs to, searches only those repositories' wikis, reranks the candidates into one comparable
+  ordering, and returns evidence that names its source repository and page. This phase covers
+  **documentation** retrieval across repositories; a Repository can already bind a CodeGraph, but
+  **cross-repository code reasoning is not provided yet**.
+  See [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区).
+
 > Wiki keeps Agents from reading every file list before getting to work. CodeGraph doesn't just tell them "the code is here" — it tells them "changing this might affect those."
+> Workspace keeps them from looping a single question across a dozen repositories' docs.
 
 ### 🛡️ A team memory panel controlled by humans
 

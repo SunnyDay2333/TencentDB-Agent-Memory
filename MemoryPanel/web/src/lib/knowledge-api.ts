@@ -343,22 +343,29 @@ export interface WorkspaceWithRepositories extends WorkspaceDetail {
   repositories: WorkspaceRepositoryDetail[];
 }
 
-/** 一条可追溯证据。`raw_score` 仅供诊断，跨 Wiki 排序只能用 `fusion_score`。 */
+/**
+ * 一条可追溯证据。
+ * `raw_score` 只在同一个 Wiki 内可比（诊断用）；跨仓库的最终排序看 `ranking_score`，
+ * 它的来源由 `ranking_source` 说明（llm = 语义重排，fallback = 确定性兜底排序）。
+ */
 export interface KnowledgeEvidence {
   repository_id: string;
   repository_name: string;
-  source_type: 'wiki' | 'code';
+  source_type: 'wiki' | 'code_graph';
   asset_id: string;
   title: string;
   location: string;
   snippet: string;
+  repository_score: number | null;
   local_rank: number;
   raw_score: number | null;
-  fusion_score: number;
+  rerank_score: number | null;
+  ranking_score: number;
+  ranking_source: 'llm' | 'fallback';
   metadata: Record<string, unknown> & { wiki_id?: string; wiki_name?: string; page_ref?: string };
 }
 
-export interface CrossWikiSearchResult {
+export interface WorkspaceSearchResult {
   workspace: { workspace_id: string; name: string };
   query: string;
   results: KnowledgeEvidence[];
@@ -372,21 +379,31 @@ export interface CrossWikiSearchResult {
     repository_id: string;
     repository_name: string;
     asset_id: string;
-    reason: 'not_found' | 'not_ready' | 'error';
+    reason: 'not_found' | 'not_ready' | 'error' | 'timeout';
     message?: string;
     status?: string;
   }>;
   stats: {
-    repository_count: number;
+    workspace_repository_count: number;
+    repository_candidate_count: number;
+    selected_repository_count: number;
     wiki_binding_count: number;
     unique_wiki_count: number;
-    wiki_count: number;
     searched_wiki_count: number;
     failed_wiki_count: number;
     attribution_failure_count: number;
     candidate_count: number;
+    reranked_candidate_count: number;
     returned_count: number;
     partial: boolean;
+    /** true = 服务端没能判断该查哪些仓库，退化成了默认选择。 */
+    routing_fallback: boolean;
+    retrieval_mode: 'routed' | 'exhaustive';
+    ranking_source: 'llm' | 'fallback';
+    routing_latency_ms: number;
+    retrieval_latency_ms: number;
+    rerank_latency_ms: number;
+    total_latency_ms: number;
   };
 }
 
@@ -632,11 +649,15 @@ export const knowledgeApi = {
     delete: (workspaceId: string): Promise<{ workspace_id: string; deleted: boolean }> =>
       panelPost('/workspace/delete', { workspace_id: workspaceId }),
 
-    /** 跨项目 Wiki 检索。concurrency 是服务端安全阈值，前端不暴露。 */
+    /**
+     * 跨仓库 Wiki 检索。服务端会自动路由到最相关的若干仓库。
+     * 并发 / 每 Wiki 候选数 / 路由宽度 / 检索模式都是服务端配置，前端不暴露；
+     * `debug` 例外——控制台需要展示"为什么选了这几个仓库"。
+     */
     search: (
       workspaceId: string,
-      input: { query: string; repository_ids?: string[]; limit?: number; per_wiki_limit?: number },
-    ): Promise<CrossWikiSearchResult> =>
+      input: { query: string; repository_ids?: string[]; limit?: number; debug?: boolean },
+    ): Promise<WorkspaceSearchResult> =>
       panelPost('/workspace/wiki/search', { workspace_id: workspaceId, ...input }),
 
     // ---- Repository ----

@@ -191,27 +191,36 @@ const CODE_GRAPH_TOOLS: HttpToolDef[] = [
  *
  * Deliberately NOT here: create/update/delete/bind/unbind. Those are control-plane
  * operations; an Agent gets to read the composite asset, never to reshape it.
+ *
+ * Also deliberately NOT here: retrieval infrastructure knobs. Routing width, per-wiki
+ * depth, concurrency and retrieval mode are server configuration — exposing them would
+ * let a caller silently reshape ranking between two identical questions.
  */
 const WORKSPACE_TOOLS: HttpToolDef[] = [
   {
     name: "list_repositories",
-    description: "列出该 Workspace 内的全部 Repository 及其绑定的 Wiki 资产。",
+    description:
+      "列出该 Workspace 内的全部 Repository 及其绑定的 Wiki / CodeGraph 资产。" +
+      "用于先看清这个 Workspace 覆盖了哪些仓库；**不需要**先调它再逐个搜索。",
     params: {},
   },
   {
     name: "search_wikis",
     description:
-      "【跨项目首选】一次调用检索该知识集内所有 Project 的 Wiki，返回按 RRF 融合排名的证据，" +
-      "每条都带 project / wiki / 页面位置，可直接引用。不要为每个项目分别调用单 wiki 搜索。",
+      "【跨仓库首选】一次调用检索该 Workspace 的仓库文档。服务端会自动完成：" +
+      "① 判断该问题应该去哪几个 Repository 查；② 只检索这几个 Repository 的 Wiki；" +
+      "③ 对候选证据做统一重排，使不同仓库的结果可以直接比较。" +
+      "**不要**先 list_repositories 再自己循环调用单 wiki 搜索——那样更慢，而且拿不到可比的排序。" +
+      "返回的每条证据都带 repository / wiki / 页面位置，可直接引用并回查原页。",
     params: {
       query: { type: "string", required: true, description: "自然语言问题或关键词" },
       repository_ids: {
         type: "array",
         required: false,
-        description: "可选：只检索这些 Project（必须属于本知识集）。省略表示全部。",
+        description:
+          "可选：限定只在这些 Repository 中检索（必须属于本 Workspace）。省略时由服务端自动路由。",
       },
-      limit: { type: "integer", required: false, default: 20, description: "融合后全局结果数上限" },
-      per_wiki_limit: { type: "integer", required: false, default: 10, description: "每个 Wiki 的候选数" },
+      limit: { type: "integer", required: false, default: 20, description: "返回证据条数上限" },
     },
   },
 ];

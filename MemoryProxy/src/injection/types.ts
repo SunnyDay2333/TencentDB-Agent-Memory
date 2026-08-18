@@ -285,7 +285,7 @@ export interface AssetCapabilityFlags {
   llm_wiki: boolean;
   code_graph: boolean;
   chat_memory: boolean;
-  /** 项目知识集（复合知识资产）。meta 侧 asset_type = workspace。 */
+  /** 跨仓库知识工作区（复合知识资产）。meta 侧 asset_type = workspace。 */
   workspace: boolean;
 }
 

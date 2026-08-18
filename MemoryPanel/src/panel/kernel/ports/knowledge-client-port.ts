@@ -235,38 +235,52 @@ export interface AssetBindResult {
   removed?: boolean;
 }
 
-/** 一条可追溯证据（跨项目搜索结果项）。 */
+/** 一条可追溯证据（跨仓库搜索结果项）。 */
 export interface KnowledgeEvidence {
   repository_id: string;
   repository_name: string;
-  source_type: 'wiki' | 'code';
+  source_type: 'wiki' | 'code_graph';
   asset_id: string;
   title: string;
   location: string;
   snippet: string;
+  /** 所属仓库对本 query 的路由分；exhaustive 模式下为 null（没跑路由）。 */
+  repository_score: number | null;
   local_rank: number;
-  /** 本 Wiki 内 BM25 分——不可跨 Wiki 比较。 */
+  /** 本 Wiki 内 BM25 分——仅供诊断，不可跨 Wiki 比较，也不决定最终顺序。 */
   raw_score: number | null;
-  /** 唯一可用于跨 Wiki 全局排序的分数（RRF）。 */
-  fusion_score: number;
+  /** LLM 语义重排分；`ranking_source !== 'llm'` 时为 null。 */
+  rerank_score: number | null;
+  /** 实际决定最终顺序的分数。 */
+  ranking_score: number;
+  ranking_source: 'llm' | 'fallback';
   metadata: Record<string, unknown>;
 }
 
 export interface WorkspaceSearchStats {
-  repository_count: number;
+  workspace_repository_count: number;
+  repository_candidate_count: number;
+  selected_repository_count: number;
   wiki_binding_count: number;
   unique_wiki_count: number;
-  /** @deprecated `wiki_binding_count` 的别名。 */
-  wiki_count: number;
   searched_wiki_count: number;
   failed_wiki_count: number;
   attribution_failure_count: number;
   candidate_count: number;
+  reranked_candidate_count: number;
   returned_count: number;
   partial: boolean;
+  /** true = 服务端未能判断该查哪些仓库，退化为默认选择。 */
+  routing_fallback: boolean;
+  retrieval_mode: 'routed' | 'exhaustive';
+  ranking_source: 'llm' | 'fallback';
+  routing_latency_ms: number;
+  retrieval_latency_ms: number;
+  rerank_latency_ms: number;
+  total_latency_ms: number;
 }
 
-export interface CrossWikiSearchResult {
+export interface WorkspaceSearchResult {
   workspace: { workspace_id: string; name: string };
   query: string;
   results: KnowledgeEvidence[];
@@ -280,7 +294,7 @@ export interface CrossWikiSearchResult {
     repository_id: string;
     repository_name: string;
     asset_id: string;
-    reason: 'not_found' | 'not_ready' | 'error';
+    reason: 'not_found' | 'not_ready' | 'error' | 'timeout';
     message?: string;
     status?: string;
   }>;
@@ -301,11 +315,21 @@ export interface WorkspaceRepositoryCreateInput {
   visibility?: AssetVisibility;
 }
 
-export interface CrossWikiSearchInput {
+/**
+ * Workspace search input.
+ *
+ * Only the fields an operator legitimately controls. Retrieval infrastructure —
+ * concurrency, per-wiki depth, routing width, retrieval mode — is Knowledge Service
+ * configuration and is deliberately not proxied: two identical questions must not rank
+ * differently depending on who asked. `debug` is the one console affordance, because
+ * seeing WHY a repository was picked is exactly what a Panel operator needs.
+ */
+export interface WorkspaceSearchInput {
   query: string;
   repository_ids?: string[];
   limit?: number;
-  per_wiki_limit?: number;
+  /** Ask the Knowledge Service to attach `debug.selected_repositories`. */
+  debug?: boolean;
 }
 
 // ── Port ──
@@ -365,5 +389,5 @@ export interface KnowledgeClientPort {
   workspaceBindAsset(teamId: string, repositoryId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
   workspaceUnbindAsset(teamId: string, repositoryId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
 
-  workspaceWikiSearch(workspaceId: string, input: CrossWikiSearchInput): Promise<CrossWikiSearchResult>;
+  workspaceWikiSearch(workspaceId: string, input: WorkspaceSearchInput): Promise<WorkspaceSearchResult>;
 }
