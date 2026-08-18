@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   createHarness,
   makeWiki,
-  seedTenProjects,
+  makeCodeGraph,
+  seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
   TEAM_A,
@@ -105,11 +106,61 @@ describe("bindAsset rules", () => {
       .toEqual({ kind: "asset_not_found" });
   });
 
-  it("keeps code_graph reserved — modelled but not bindable in this phase", () => {
+  it("binds a code_graph through the same abstraction as a wiki", () => {
     const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
-    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", "cg-abcdefgh", TEAM_A))
-      .toEqual({ kind: "unsupported_asset_type", assetType: "code_graph" });
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "auth-service");
+
+    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", cg.code_graph_id, TEAM_A))
+      .toEqual({ kind: "ok", created: true });
+    // Idempotent, exactly like the wiki path.
+    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", cg.code_graph_id, TEAM_A))
+      .toEqual({ kind: "ok", created: false });
+
+    const assets = h.service.listRepositoryAssets(SERVICE_A, repository.repository_id)!;
+    expect(assets).toHaveLength(1);
+    expect(assets[0]).toMatchObject({ asset_type: "code_graph", asset_id: cg.code_graph_id });
+  });
+
+  it("carries a wiki and a code_graph on the same repository", () => {
+    const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
+    const wiki = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "W");
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "auth-service");
+
+    h.service.bindAsset(SERVICE_A, repository.repository_id, "wiki", wiki.wiki_id, TEAM_A);
+    h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", cg.code_graph_id, TEAM_A);
+
+    expect(h.service.listRepositoryAssets(SERVICE_A, repository.repository_id, "wiki")).toHaveLength(1);
+    expect(h.service.listRepositoryAssets(SERVICE_A, repository.repository_id, "code_graph")).toHaveLength(1);
+    expect(h.service.listRepositoryAssets(SERVICE_A, repository.repository_id)).toHaveLength(2);
+  });
+
+  it("applies the same tenancy rules to a code_graph binding", () => {
+    const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
+
+    // Missing asset.
+    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", "cg-00000000", TEAM_A))
+      .toEqual({ kind: "asset_not_found" });
+    // Another team inside the same service.
+    const otherTeam = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_B, "other-team-repo");
+    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", otherTeam.code_graph_id, TEAM_A))
+      .toEqual({ kind: "team_mismatch" });
+    // Another tenant entirely — resolves as if it did not exist.
+    const otherService = makeCodeGraph(h.assetStore, SERVICE_B, TEAM_A, "other-tenant-repo");
+    expect(h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", otherService.code_graph_id, TEAM_A))
+      .toEqual({ kind: "asset_not_found" });
+
     expect(h.service.listRepositoryAssets(SERVICE_A, repository.repository_id)).toHaveLength(0);
+  });
+
+  it("unbinding a code_graph leaves the original asset alive", () => {
+    const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "auth-service");
+    h.service.bindAsset(SERVICE_A, repository.repository_id, "code_graph", cg.code_graph_id, TEAM_A);
+
+    expect(h.service.unbindAsset(SERVICE_A, repository.repository_id, "code_graph", cg.code_graph_id, TEAM_A))
+      .toEqual({ kind: "ok", removed: true });
+    expect(h.service.listRepositoryAssets(SERVICE_A, repository.repository_id)).toHaveLength(0);
+    expect(h.assetStore.getCodeGraphById(SERVICE_A, cg.code_graph_id)).not.toBeNull();
   });
 
   it("rejects an unknown asset type outright", () => {
@@ -145,7 +196,7 @@ describe("bindAsset rules", () => {
 
 describe("acceptance: one workspace, ten repositories", () => {
   it("organises ten repositories with one wiki each", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const members = h.service.listWorkspaceRepositories(SERVICE_A, fixture.workspaceId);
     expect(members).toHaveLength(10);
     for (const repository of members) {
@@ -154,7 +205,7 @@ describe("acceptance: one workspace, ten repositories", () => {
   });
 
   it("supports a repository with multiple wikis inside the workspace", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[0];
     const extra = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "Extra Wiki");
     h.service.bindAsset(SERVICE_A, repositoryId, "wiki", extra.wiki_id, TEAM_A);
@@ -168,12 +219,12 @@ describe("acceptance: one workspace, ten repositories", () => {
 
 describe("expandWorkspace", () => {
   it("returns null for a workspace outside the service", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     expect(h.service.expandWorkspace(SERVICE_B, fixture.workspaceId)).toBeNull();
   });
 
   it("narrows to a repository subset and preserves workspace order", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const subset = [fixture.repositoryIds[4], fixture.repositoryIds[1]];
     const expanded = h.service.expandWorkspace(SERVICE_A, fixture.workspaceId, subset)!;
 
@@ -185,7 +236,7 @@ describe("expandWorkspace", () => {
   });
 
   it("collapses duplicate repository_ids to a single repository", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const expanded = h.service.expandWorkspace(SERVICE_A, fixture.workspaceId, [
       fixture.repositoryIds[2],
       fixture.repositoryIds[2],
@@ -194,7 +245,7 @@ describe("expandWorkspace", () => {
   });
 
   it("reports repository_ids that are not members instead of silently ignoring them", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const { row: outsider } = h.service.createRepository({
       service_id: SERVICE_A,
       team_id: TEAM_A,

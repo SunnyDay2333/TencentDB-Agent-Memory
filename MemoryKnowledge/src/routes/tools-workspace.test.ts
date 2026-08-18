@@ -17,23 +17,23 @@ import type { CodeGraphInstancePool } from "../module.js";
 import type { SearchResponse } from "../engines/wiki/types.js";
 import {
   createHarness,
-  seedTenProjects,
+  seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
   type TestHarness,
-  type TenProjectFixture,
+  type TenRepositoryFixture,
 } from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch, type FakeHit } from "../store/__fixtures__/wiki-search.js";
 
 let h: TestHarness;
-let fixture: TenProjectFixture;
+let fixture: TenRepositoryFixture;
 let app: Hono;
 let dataRoot: string;
 let wikiSearchCalls: Array<{ wikiId: string; query: string; limit: number }>;
 
-function hitsForFixture(f: TenProjectFixture): Record<string, FakeHit[]> {
+function hitsForFixture(f: TenRepositoryFixture): Record<string, FakeHit[]> {
   const hits: Record<string, FakeHit[]> = {};
-  for (const wikiIds of f.wikiIdByProject.values()) {
+  for (const wikiIds of f.wikiIdsByRepository.values()) {
     for (const wikiId of wikiIds) {
       hits[wikiId] = [{ path: "wiki/concepts/chunking.md", title: "Chunking", score: 9 }];
     }
@@ -116,7 +116,7 @@ async function json(res: Response): Promise<{ code: number; message: string; dat
 
 beforeEach(() => {
   h = createHarness();
-  fixture = seedTenProjects(h);
+  fixture = seedTenRepositories(h);
   dataRoot = mkdtempSync(join(tmpdir(), "ws-tools-"));
   wikiSearchCalls = [];
   app = buildApp();
@@ -242,7 +242,7 @@ describe("/tools/call on a repository workspace", () => {
 
 describe("existing single-asset tools are unchanged", () => {
   it("/tools/list on a wiki still returns the same seven tools", async () => {
-    const wikiId = fixture.wikiIdByProject.get(fixture.repositoryIds[0])![0];
+    const wikiId = fixture.wikiIdsByRepository.get(fixture.repositoryIds[0])![0];
     const body = await json(await post("/list", { knowledge_id: wikiId }));
     expect(body.data.type).toBe("wiki");
     expect(body.data.tools.map((t: any) => t.name).sort()).toEqual(
@@ -251,7 +251,7 @@ describe("existing single-asset tools are unchanged", () => {
   });
 
   it("/tools/call wiki search still works and still 403s unknown tools", async () => {
-    const wikiId = fixture.wikiIdByProject.get(fixture.repositoryIds[0])![0];
+    const wikiId = fixture.wikiIdsByRepository.get(fixture.repositoryIds[0])![0];
     const body = await json(
       await post("/call", { knowledge_id: wikiId, tool_name: "search", params: { query: "chunking" } }),
     );
@@ -264,7 +264,7 @@ describe("existing single-asset tools are unchanged", () => {
   });
 
   it("wiki tools are not offered a workspace tool and vice versa", async () => {
-    const wikiId = fixture.wikiIdByProject.get(fixture.repositoryIds[0])![0];
+    const wikiId = fixture.wikiIdsByRepository.get(fixture.repositoryIds[0])![0];
     const wikiTools = (await json(await post("/list", { knowledge_id: wikiId }))).data.tools.map((t: any) => t.name);
     expect(wikiTools).not.toContain("search_wikis");
     expect(wikiTools).not.toContain("list_repositories");

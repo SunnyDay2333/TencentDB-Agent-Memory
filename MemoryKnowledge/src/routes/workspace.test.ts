@@ -5,6 +5,7 @@ import { createWorkspaceRoutes } from "./workspace.js";
 import {
   createHarness,
   makeWiki,
+  makeCodeGraph,
   SERVICE_A,
   SERVICE_B,
   TEAM_A,
@@ -198,12 +199,12 @@ describe("binding endpoints", () => {
 
   it("404s a cross-team repository bind with a generic message", async () => {
     const workspaceId = await createWorkspace("C");
-    const foreignProject = await createRepository("Foreign", TEAM_B);
+    const foreignRepository = await createRepository("Foreign", TEAM_B);
 
     const res = await post("/repository/bind", {
       team_id: TEAM_A,
       workspace_id: workspaceId,
-      repository_id: foreignProject,
+      repository_id: foreignRepository,
     });
     expect(res.status).toBe(404);
     const body = await json(res);
@@ -258,16 +259,60 @@ describe("binding endpoints", () => {
     expect((await post("/asset/bind", { team_id: TEAM_A, repository_id: repositoryId, asset_id: otherServiceWiki.wiki_id })).status).toBe(404);
   });
 
-  it("400s a code_graph binding — the type is reserved for a later phase", async () => {
+  it("binds a code_graph to a repository alongside its wiki", async () => {
+    const repositoryId = await createRepository("P");
+    const wiki = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "w-cg");
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "auth-service");
+
+    expect((await post("/asset/bind", {
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "wiki", asset_id: wiki.wiki_id,
+    })).status).toBe(200);
+    const res = await post("/asset/bind", {
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "code_graph", asset_id: cg.code_graph_id,
+    });
+    expect(res.status).toBe(200);
+    expect((await json(res)).data).toMatchObject({ asset_type: "code_graph", created: true });
+
+    const detail = await json(await post("/repository/get", { repository_id: repositoryId }));
+    expect(detail.data.assets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ asset_type: "wiki", asset_id: wiki.wiki_id }),
+        expect.objectContaining({ asset_type: "code_graph", asset_id: cg.code_graph_id }),
+      ]),
+    );
+  });
+
+  it("404s a cross-team code_graph bind with a generic message", async () => {
+    const repositoryId = await createRepository("P");
+    const foreign = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_B, "foreign-repo");
+    const res = await post("/asset/bind", {
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "code_graph", asset_id: foreign.code_graph_id,
+    });
+    expect(res.status).toBe(404);
+    expect((await json(res)).message).toBe("resource not found");
+  });
+
+  it("400s an asset_type outside the bindable set", async () => {
     const repositoryId = await createRepository("P");
     const res = await post("/asset/bind", {
-      team_id: TEAM_A,
-      repository_id: repositoryId,
-      asset_type: "code_graph",
-      asset_id: "cg-abcdefgh",
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "vector_db", asset_id: "wiki-11111111",
     });
     expect(res.status).toBe(400);
-    expect((await json(res)).message).toMatch(/not bindable yet/);
+    expect((await json(res)).message).toMatch(/not a bindable asset type/);
+  });
+
+  it("unbinds a code_graph without deleting the underlying asset", async () => {
+    const repositoryId = await createRepository("P");
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "auth-service");
+    await post("/asset/bind", {
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "code_graph", asset_id: cg.code_graph_id,
+    });
+
+    const res = await post("/asset/unbind", {
+      team_id: TEAM_A, repository_id: repositoryId, asset_type: "code_graph", asset_id: cg.code_graph_id,
+    });
+    expect((await json(res)).data.removed).toBe(true);
+    expect(h.assetStore.getCodeGraphById(SERVICE_A, cg.code_graph_id)).not.toBeNull();
   });
 
   it("unbinds a repository without deleting it", async () => {

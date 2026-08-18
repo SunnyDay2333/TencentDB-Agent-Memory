@@ -9,7 +9,7 @@ import { createDb, migrate, type Db } from "../../db/client.js";
 import { SqliteKnowledgeStore } from "../sqlite-store.js";
 import { SqliteWorkspaceStore } from "../workspace-store.js";
 import { WorkspaceService } from "../workspace-service.js";
-import type { WikiRow } from "../types.js";
+import type { WikiRow, CodeGraphRow } from "../types.js";
 
 export const SERVICE_A = "mem-a";
 export const SERVICE_B = "mem-b";
@@ -56,22 +56,43 @@ export function makeWiki(
   return assetStore.getWikiById(serviceId, row.wiki_id)!;
 }
 
+/** Create a code-graph asset row and flip it to `ready`. */
+export function makeCodeGraph(
+  assetStore: SqliteKnowledgeStore,
+  serviceId: string,
+  teamId: string,
+  repoName: string,
+  opts: { ready?: boolean } = {},
+): CodeGraphRow {
+  const { row } = assetStore.createCodeGraph({
+    service_id: serviceId,
+    team_id: teamId,
+    repo_name: repoName,
+    repo_url: `https://example.com/${repoName}.git`,
+    branch: "main",
+  });
+  if (opts.ready !== false) {
+    assetStore.updateCodeGraphStatus(serviceId, row.code_graph_id, { status: "ready" });
+  }
+  return assetStore.getCodeGraphById(serviceId, row.code_graph_id)!;
+}
+
 /**
  * The canonical acceptance fixture: one workspace, ten repositories, one ready wiki each.
  * Deterministic names (`Repository 01`..`Repository 10`) so ordering assertions are stable.
  */
-export interface TenProjectFixture {
+export interface TenRepositoryFixture {
   workspaceId: string;
   repositoryIds: string[];
-  wikiIdByProject: Map<string, string[]>;
+  wikiIdsByRepository: Map<string, string[]>;
 }
 
-export function seedTenProjects(
+export function seedTenRepositories(
   h: TestHarness,
   serviceId = SERVICE_A,
   teamId = TEAM_A,
   workspaceName = "RAG Related Work",
-): TenProjectFixture {
+): TenRepositoryFixture {
   const { row: workspace } = h.service.createWorkspace({
     service_id: serviceId,
     team_id: teamId,
@@ -79,7 +100,7 @@ export function seedTenProjects(
   });
 
   const repositoryIds: string[] = [];
-  const wikiIdByProject = new Map<string, string[]>();
+  const wikiIdsByRepository = new Map<string, string[]>();
 
   for (let i = 1; i <= 10; i++) {
     const label = String(i).padStart(2, "0");
@@ -96,8 +117,8 @@ export function seedTenProjects(
     const wiki = makeWiki(h.assetStore, serviceId, teamId, `Wiki ${label}`);
     const assetBind = h.service.bindAsset(serviceId, repository.repository_id, "wiki", wiki.wiki_id, teamId);
     if (assetBind.kind !== "ok") throw new Error(`fixture bindAsset failed: ${assetBind.kind}`);
-    wikiIdByProject.set(repository.repository_id, [wiki.wiki_id]);
+    wikiIdsByRepository.set(repository.repository_id, [wiki.wiki_id]);
   }
 
-  return { workspaceId: workspace.workspace_id, repositoryIds, wikiIdByProject };
+  return { workspaceId: workspace.workspace_id, repositoryIds, wikiIdsByRepository };
 }

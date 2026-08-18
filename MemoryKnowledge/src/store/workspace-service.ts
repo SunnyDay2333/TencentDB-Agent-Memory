@@ -6,13 +6,15 @@
  *
  *   - tenant isolation: everything is service-scoped; a Workspace and a Repository can
  *     only be bound when their `service_id` AND `team_id` match exactly;
- *   - wiki asset binding: the wiki must exist inside the same service AND team;
+ *   - asset binding: wiki AND code-graph go through ONE abstraction — the asset must
+ *     resolve inside the same service, carry the same `team_id` as the repository, and
+ *     its id namespace must match the declared type;
  *   - idempotency: re-creating by name, re-binding a pair → no duplicate rows;
- *   - deletion never cascades into the underlying wiki asset;
- *   - `code_graph` bindings are modelled but rejected until the cross-CodeGraph phase.
+ *   - deletion never cascades into the underlying wiki / code-graph asset.
  *
- * What this service explicitly does NOT do: plan work, clone repos, run commands or
- * drive an agent loop. MemoryKnowledge stays a knowledge layer (design §3.1).
+ * What this service explicitly does NOT do: plan work, clone repos, run commands,
+ * drive an agent loop, or run retrieval. Retrieval lives in `src/retrieval/` and only
+ * *reads* through `expandWorkspace` — Workspace CRUD and query stay decoupled.
  */
 
 import type {
@@ -29,8 +31,13 @@ import type {
   PageOpts,
 } from "./types.js";
 
-/** Asset types the model reserves. Only `wiki` is bindable in this phase. */
+/** Asset types a Repository can bind. Both are bindable; only `wiki` is queried today. */
 export const REPOSITORY_ASSET_TYPES: readonly RepositoryAssetType[] = ["wiki", "code_graph"];
+
+/** Narrowing guard so a route's raw `asset_type` string reaches the store already typed. */
+export function isRepositoryAssetType(value: string): value is RepositoryAssetType {
+  return (REPOSITORY_ASSET_TYPES as readonly string[]).includes(value);
+}
 
 /**
  * Binding outcomes. `team_mismatch` and `*_not_found` are kept distinct for tests and
@@ -204,14 +211,17 @@ export class WorkspaceService {
   // ═══════════════════════ Repository ↔ Asset ═══════════════════════
 
   /**
-   * Bind a knowledge asset to a repository.
+   * Bind a knowledge asset to a repository. ONE path for both asset kinds.
    *
-   * `wiki`: the wiki must resolve inside the same service (`getWikiById` is already
-   * service-filtered) and carry the same `team_id` as the repository. A wiki from another
-   * tenant or team resolves to not-found/team-mismatch → 404, never a leak.
+   * Whatever the type, the asset must resolve inside the same service (`get*ById` is
+   * already service-filtered) and carry the same `team_id` as the repository. An asset
+   * from another tenant or team resolves to not-found / team-mismatch, and the route
+   * collapses both to the same 404 — a caller can never probe a foreign team's assets.
    *
-   * `code_graph`: the table accepts the type so the model is future-proof, but binding
-   * is refused until the cross-CodeGraph phase turns on its validation and queries.
+   * `wiki` is queried by workspace search today. `code_graph` is a real, validated
+   * binding as of this phase, but nothing queries it across repositories yet: it exists
+   * so the Workspace → Repository → CodeGraph edge is recorded now and the next phase
+   * has a data model to traverse. No Agent tool claims cross-repository code reasoning.
    */
   bindAsset(
     serviceId: string,
@@ -225,17 +235,31 @@ export class WorkspaceService {
     if (expectedTeamId !== undefined && repository.team_id !== expectedTeamId) {
       return { kind: "team_mismatch" };
     }
-
-    if (assetType !== "wiki") {
+    if (!isRepositoryAssetType(assetType)) {
       return { kind: "unsupported_asset_type", assetType };
     }
 
-    const wiki = this.assetStore.getWikiById(serviceId, assetId);
-    if (!wiki) return { kind: "asset_not_found" };
-    if (wiki.team_id !== repository.team_id) return { kind: "team_mismatch" };
+    const asset = this.resolveAsset(serviceId, assetType, assetId);
+    if (!asset) return { kind: "asset_not_found" };
+    if (asset.team_id !== repository.team_id) return { kind: "team_mismatch" };
 
-    const { existed } = this.store.bindAsset(repositoryId, "wiki", assetId);
+    const { existed } = this.store.bindAsset(repositoryId, assetType, assetId);
     return { kind: "ok", created: !existed };
+  }
+
+  /**
+   * Resolve a bindable asset to the only two fields binding cares about. Returning a
+   * narrow shape (rather than the full wiki / code-graph row) is what lets `bindAsset`
+   * stay type-agnostic instead of branching per asset kind.
+   */
+  private resolveAsset(
+    serviceId: string,
+    assetType: RepositoryAssetType,
+    assetId: string,
+  ): { team_id: string } | null {
+    return assetType === "wiki"
+      ? this.assetStore.getWikiById(serviceId, assetId)
+      : this.assetStore.getCodeGraphById(serviceId, assetId);
   }
 
   unbindAsset(
@@ -250,12 +274,12 @@ export class WorkspaceService {
     if (expectedTeamId !== undefined && repository.team_id !== expectedTeamId) {
       return { kind: "team_mismatch" };
     }
-    if (!REPOSITORY_ASSET_TYPES.includes(assetType as RepositoryAssetType)) {
+    if (!isRepositoryAssetType(assetType)) {
       return { kind: "unsupported_asset_type", assetType };
     }
-    // Unbind stays permissive across reserved types so a stale binding can always be
-    // cleaned up, even for a type whose bind path is not enabled yet.
-    const removed = this.store.unbindAsset(repositoryId, assetType as RepositoryAssetType, assetId);
+    // Unbind never checks that the asset still exists: a binding whose wiki was deleted
+    // is exactly the binding an operator most needs to be able to remove.
+    const removed = this.store.unbindAsset(repositoryId, assetType, assetId);
     return { kind: "ok", removed };
   }
 

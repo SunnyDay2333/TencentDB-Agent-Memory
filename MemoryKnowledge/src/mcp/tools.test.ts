@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { MCP_TOOLS } from "./tools.js";
 import { createWorkspaceRoutes } from "../routes/workspace.js";
 import { WorkspaceRetriever } from "../store/index.js";
-import { createHarness, seedTenProjects, SERVICE_A } from "../store/__fixtures__/workspace.js";
+import { createHarness, seedTenRepositories, SERVICE_A } from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch } from "../store/__fixtures__/wiki-search.js";
 
 function tool(name: string) {
@@ -77,9 +77,9 @@ describe("MCP tool registry", () => {
 describe("MCP endpoints resolve against the real routes", () => {
   it("reaches a live handler with the declared body shape", async () => {
     const h = createHarness();
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const hits: Record<string, Array<{ path: string; score: number }>> = {};
-    for (const wikiIds of fixture.wikiIdByProject.values()) {
+    for (const wikiIds of fixture.wikiIdsByRepository.values()) {
       for (const wikiId of wikiIds) hits[wikiId] = [{ path: "wiki/a.md", score: 5 }];
     }
 

@@ -24,6 +24,7 @@ import type { WorkspaceService, WorkspaceRetriever } from "../store/index.js";
 import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
 import {
   ASSET_VISIBILITIES,
+  REPOSITORY_ASSET_TYPES,
   isAssetVisibility,
   isWorkspaceId,
   isWorkspaceRepositoryId,
@@ -135,7 +136,7 @@ function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutc
       return Response.json(
         wrapError(
           400,
-          `asset_type '${outcome.assetType}' is not bindable yet; only 'wiki' is supported in this phase`,
+          `asset_type '${outcome.assetType}' is not a bindable asset type; expected one of: ${REPOSITORY_ASSET_TYPES.join(", ")}`,
         ),
         { status: 400 },
       );
@@ -547,8 +548,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     const assetId = body.asset_id;
     if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
     const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
-    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
-    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for code_graph.
+    // A mismatch is a caller error, not a missing resource.
     if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
     if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
 
@@ -575,8 +576,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     const assetId = body.asset_id;
     if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
     const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
-    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
-    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for code_graph.
+    // A mismatch is a caller error, not a missing resource.
     if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
     if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
 

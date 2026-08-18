@@ -5,12 +5,12 @@ import type { WorkspaceSearchResponse, WikiSearchFn } from "../store/index.js";
 import {
   createHarness,
   makeWiki,
-  seedTenProjects,
+  seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
   TEAM_A,
   type TestHarness,
-  type TenProjectFixture,
+  type TenRepositoryFixture,
 } from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch, type FakeHit } from "../store/__fixtures__/wiki-search.js";
 
@@ -29,9 +29,9 @@ function makeService(searchWiki: WikiSearchFn): WorkspaceRetriever {
 }
 
 /** Give every wiki in the fixture one hit, so each repository contributes evidence. */
-function hitsForFixture(fixture: TenProjectFixture, per = 1): Record<string, FakeHit[]> {
+function hitsForFixture(fixture: TenRepositoryFixture, per = 1): Record<string, FakeHit[]> {
   const hits: Record<string, FakeHit[]> = {};
-  for (const [repositoryId, wikiIds] of fixture.wikiIdByProject) {
+  for (const [repositoryId, wikiIds] of fixture.wikiIdsByRepository) {
     for (const wikiId of wikiIds) {
       hits[wikiId] = Array.from({ length: per }, (_, i) => ({
         path: `wiki/concepts/chunking-${i}.md`,
@@ -55,7 +55,7 @@ async function ok(
 
 describe("ten-repository acceptance", () => {
   it("searches ten repositories in a single request", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
 
@@ -81,7 +81,7 @@ describe("ten-repository acceptance", () => {
   });
 
   it("returns full evidence fields on every result", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
     const res = await ok(service, {
       serviceId: SERVICE_A,
@@ -109,7 +109,7 @@ describe("ten-repository acceptance", () => {
   });
 
   it("groups results by repository with indexes into the global list", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 2) }));
     const res = await ok(service, {
       serviceId: SERVICE_A,
@@ -133,7 +133,7 @@ describe("ten-repository acceptance", () => {
 
 describe("multi-wiki repositories", () => {
   it("expands one repository into several wikis", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[0];
     const extra = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "LightRAG extra");
     h.service.bindAsset(SERVICE_A, repositoryId, "wiki", extra.wiki_id, TEAM_A);
@@ -194,7 +194,7 @@ describe("multi-wiki repositories", () => {
 
 describe("repository subset filtering", () => {
   it("searches only the requested repositories", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const subset = [fixture.repositoryIds[2], fixture.repositoryIds[7]];
     const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
@@ -213,7 +213,7 @@ describe("repository subset filtering", () => {
   });
 
   it("rejects repository_ids outside the workspace instead of quietly narrowing", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const { row: outsider } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "Outsider" });
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
 
@@ -227,7 +227,7 @@ describe("repository subset filtering", () => {
   });
 
   it("deduplicates repeated repository_ids", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
     const res = await ok(service, {
@@ -285,7 +285,7 @@ describe("empty and unavailable workspaces", () => {
   });
 
   it("hides a workspace belonging to another tenant", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
     expect(await service.search({ serviceId: SERVICE_B, workspaceId: fixture.workspaceId, query: "q" }))
       .toEqual({ kind: "workspace_not_found" });
@@ -294,9 +294,9 @@ describe("empty and unavailable workspaces", () => {
 
 describe("partial failure", () => {
   it("keeps other repositories' results when one wiki throws", async () => {
-    const fixture = seedTenProjects(h);
-    const brokenProject = fixture.repositoryIds[3];
-    const brokenWiki = fixture.wikiIdByProject.get(brokenProject)![0];
+    const fixture = seedTenRepositories(h);
+    const brokenRepository = fixture.repositoryIds[3];
+    const brokenWiki = fixture.wikiIdsByRepository.get(brokenRepository)![0];
     const service = makeService(
       makeFakeWikiSearch({
         hits: hitsForFixture(fixture),
@@ -307,9 +307,9 @@ describe("partial failure", () => {
     const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking" });
 
     expect(res.results).toHaveLength(9);
-    expect(res.results.some((r) => r.repository_id === brokenProject)).toBe(false);
+    expect(res.results.some((r) => r.repository_id === brokenRepository)).toBe(false);
     expect(res.failures).toEqual([
-      expect.objectContaining({ repository_id: brokenProject, asset_id: brokenWiki, reason: "error", message: "index.db is corrupt" }),
+      expect.objectContaining({ repository_id: brokenRepository, asset_id: brokenWiki, reason: "error", message: "index.db is corrupt" }),
     ]);
     expect(res.stats).toMatchObject({
       wiki_binding_count: 10,
@@ -323,9 +323,9 @@ describe("partial failure", () => {
   });
 
   it("reports a wiki that was deleted after binding as not_found", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[0];
-    const wikiId = fixture.wikiIdByProject.get(repositoryId)![0];
+    const wikiId = fixture.wikiIdsByRepository.get(repositoryId)![0];
     h.assetStore.deleteWiki(SERVICE_A, TEAM_A, wikiId);
 
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
@@ -361,8 +361,8 @@ describe("partial failure", () => {
   });
 
   it("truncates a very long engine error message", async () => {
-    const fixture = seedTenProjects(h);
-    const wikiId = fixture.wikiIdByProject.get(fixture.repositoryIds[0])![0];
+    const fixture = seedTenRepositories(h);
+    const wikiId = fixture.wikiIdsByRepository.get(fixture.repositoryIds[0])![0];
     const service = makeService(makeFakeWikiSearch({ hits: {}, errors: { [wikiId]: "x".repeat(2000) } }));
     const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "q" });
     expect(res.failures[0].message!.length).toBe(500);
@@ -408,7 +408,7 @@ describe("ranking and determinism", () => {
   });
 
   it("produces the same ordering across repeated identical requests", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 3), async: true }));
     const params = { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking", limit: 30 };
 
@@ -448,7 +448,7 @@ describe("ranking and determinism", () => {
 
 describe("server-side limits", () => {
   it("clamps limit, per_wiki_limit and concurrency to safe bounds", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 5), calls }));
 
@@ -467,7 +467,7 @@ describe("server-side limits", () => {
   });
 
   it("applies the default global limit and truncates the fused list", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 5) }));
     const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking" });
 
@@ -477,7 +477,7 @@ describe("server-side limits", () => {
   });
 
   it("never runs more wiki queries at once than the concurrency bound", async () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     let inFlight = 0;
     let peak = 0;
     const service = makeService(

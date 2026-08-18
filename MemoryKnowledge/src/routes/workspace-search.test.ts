@@ -7,17 +7,17 @@ import type { WikiSearchFn } from "../store/index.js";
 import {
   createHarness,
   makeWiki,
-  seedTenProjects,
+  seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
   TEAM_A,
   type TestHarness,
-  type TenProjectFixture,
+  type TenRepositoryFixture,
 } from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch, type FakeHit } from "../store/__fixtures__/wiki-search.js";
 
 let h: TestHarness;
-let fixture: TenProjectFixture;
+let fixture: TenRepositoryFixture;
 let calls: Array<{ wikiId: string; query: string; limit: number }>;
 
 function buildApp(searchWiki: WikiSearchFn, withSearch = true): Hono {
@@ -40,9 +40,9 @@ function buildApp(searchWiki: WikiSearchFn, withSearch = true): Hono {
   return app;
 }
 
-function hitsForFixture(f: TenProjectFixture, per = 1): Record<string, FakeHit[]> {
+function hitsForFixture(f: TenRepositoryFixture, per = 1): Record<string, FakeHit[]> {
   const hits: Record<string, FakeHit[]> = {};
-  for (const wikiIds of f.wikiIdByProject.values()) {
+  for (const wikiIds of f.wikiIdsByRepository.values()) {
     for (const wikiId of wikiIds) {
       hits[wikiId] = Array.from({ length: per }, (_, i) => ({
         path: `wiki/concepts/chunking-${i}.md`,
@@ -72,7 +72,7 @@ async function json(res: Response): Promise<{ code: number; message: string; dat
 
 beforeEach(() => {
   h = createHarness();
-  fixture = seedTenProjects(h);
+  fixture = seedTenRepositories(h);
   calls = [];
   app = buildApp(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
 });
@@ -190,10 +190,10 @@ describe("POST /v3/workspace/wiki/search — results", () => {
   });
 
   it("reports partial failure but still returns the healthy repositories", async () => {
-    const brokenProject = fixture.repositoryIds[2];
-    const brokenWiki = fixture.wikiIdByProject.get(brokenProject)![0];
-    const notReadyProject = fixture.repositoryIds[5];
-    const notReadyWiki = fixture.wikiIdByProject.get(notReadyProject)![0];
+    const brokenRepository = fixture.repositoryIds[2];
+    const brokenWiki = fixture.wikiIdsByRepository.get(brokenRepository)![0];
+    const notReadyRepository = fixture.repositoryIds[5];
+    const notReadyWiki = fixture.wikiIdsByRepository.get(notReadyRepository)![0];
     h.assetStore.updateWikiStatus(SERVICE_A, notReadyWiki, { status: "failed" });
 
     app = buildApp(
@@ -215,7 +215,7 @@ describe("POST /v3/workspace/wiki/search — results", () => {
 
   it("includes an unready-wiki repository in stats but not in results", async () => {
     const repositoryId = fixture.repositoryIds[0];
-    const wikiId = fixture.wikiIdByProject.get(repositoryId)![0];
+    const wikiId = fixture.wikiIdsByRepository.get(repositoryId)![0];
     h.assetStore.updateWikiStatus(SERVICE_A, wikiId, { status: "pending" });
 
     const body = await json(await search({ workspace_id: fixture.workspaceId, query: "q" }));

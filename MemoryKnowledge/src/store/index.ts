@@ -62,7 +62,7 @@ export {
 } from "./ids.js";
 
 export { SqliteWorkspaceStore } from "./workspace-store.js";
-export { WorkspaceService, REPOSITORY_ASSET_TYPES } from "./workspace-service.js";
+export { WorkspaceService, REPOSITORY_ASSET_TYPES, isRepositoryAssetType } from "./workspace-service.js";
 export type {
   WorkspaceServiceOptions,
   BindOutcome,

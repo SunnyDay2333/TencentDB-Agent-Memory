@@ -40,9 +40,16 @@ import {
 const VALID_VISIBILITY: AssetVisibility[] = ['private', 'team', 'restricted', 'agent', 'task'];
 
 /** KS 的 workspace / repository id 命名空间。前端传错前缀直接 400，不打 KS。 */
-const COLLECTION_ID_RE = /^ws-[0-9a-z]{8}$/;
-const PROJECT_ID_RE = /^repo-[0-9a-z]{8}$/;
+const WORKSPACE_ID_RE = /^ws-[0-9a-z]{8}$/;
+const REPOSITORY_ID_RE = /^repo-[0-9a-z]{8}$/;
 const WIKI_ID_RE = /^wiki-[0-9a-z]{8}$/;
+const CODE_GRAPH_ID_RE = /^cg-[0-9a-z]{8}$/;
+
+/** Asset kinds a Repository can bind, with the id namespace each one requires. */
+const BINDABLE_ASSET_TYPES: Record<string, RegExp> = {
+  wiki: WIKI_ID_RE,
+  code_graph: CODE_GRAPH_ID_RE,
+};
 
 function readVisibility(body: Record<string, unknown>): AssetVisibility | null | 'invalid' {
   const v = body.visibility;
@@ -183,7 +190,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const workspaceId = str(body, 'workspace_id');
     if (!workspaceId) return respondControlError(c, 400, 'MISSING_COLLECTION_ID');
-    if (!COLLECTION_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!WORKSPACE_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId);
     if ('error' in gate) return gate.error;
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
@@ -211,7 +218,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const workspaceId = str(body, 'workspace_id');
     if (!workspaceId) return respondControlError(c, 400, 'MISSING_COLLECTION_ID');
-    if (!COLLECTION_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!WORKSPACE_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     const visibility = readVisibility(body);
     if (visibility === 'invalid') return respondControlError(c, 400, 'INVALID_VISIBILITY');
 
@@ -261,7 +268,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const workspaceId = str(body, 'workspace_id');
     if (!workspaceId) return respondControlError(c, 400, 'MISSING_COLLECTION_ID');
-    if (!COLLECTION_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!WORKSPACE_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId, { action: 'write' });
     if ('error' in gate) return gate.error;
 
@@ -312,7 +319,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const repositoryId = str(body, 'repository_id');
     if (!repositoryId) return respondControlError(c, 400, 'MISSING_PROJECT_ID');
-    if (!PROJECT_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!REPOSITORY_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     // 先取详情拿 team_id，再用它做成员门控：Repository 没有独立 meta 资产，
     // 归属只能从 KS 行上读。KS 已按 service_id 收敛，跨租户拿不到行。
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
@@ -334,7 +341,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const teamId = str(body, 'team_id');
 
     if (workspaceId) {
-      if (!COLLECTION_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+      if (!WORKSPACE_ID_RE.test(workspaceId)) return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
       const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId);
       if ('error' in gate) return gate.error;
       const kc = deps.knowledgeClientFactory(ctx.instanceId);
@@ -359,7 +366,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const repositoryId = str(body, 'repository_id');
     if (!repositoryId) return respondControlError(c, 400, 'MISSING_PROJECT_ID');
-    if (!PROJECT_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!REPOSITORY_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     const visibility = readVisibility(body);
     if (visibility === 'invalid') return respondControlError(c, 400, 'INVALID_VISIBILITY');
     const teamId = str(body, 'team_id');
@@ -401,7 +408,7 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const repositoryId = str(body, 'repository_id');
     const teamId = str(body, 'team_id');
     if (!repositoryId) return respondControlError(c, 400, 'MISSING_PROJECT_ID');
-    if (!PROJECT_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!REPOSITORY_ID_RE.test(repositoryId)) return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
     let detail;
@@ -425,11 +432,11 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const workspaceId = str(body, 'workspace_id');
     const repositoryId = str(body, 'repository_id');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    if (!workspaceId || !COLLECTION_ID_RE.test(workspaceId)) {
-      return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!workspaceId || !WORKSPACE_ID_RE.test(workspaceId)) {
+      return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     }
-    if (!repositoryId || !PROJECT_ID_RE.test(repositoryId)) {
-      return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!repositoryId || !REPOSITORY_ID_RE.test(repositoryId)) {
+      return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     }
     const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId, { action: 'write' });
     if ('error' in gate) return gate.error;
@@ -445,11 +452,11 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const workspaceId = str(body, 'workspace_id');
     const repositoryId = str(body, 'repository_id');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    if (!workspaceId || !COLLECTION_ID_RE.test(workspaceId)) {
-      return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!workspaceId || !WORKSPACE_ID_RE.test(workspaceId)) {
+      return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     }
-    if (!repositoryId || !PROJECT_ID_RE.test(repositoryId)) {
-      return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!repositoryId || !REPOSITORY_ID_RE.test(repositoryId)) {
+      return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     }
     const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId, { action: 'write' });
     if ('error' in gate) return gate.error;
@@ -457,27 +464,30 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     return runKs(c, () => kc.workspaceUnbindRepository(teamId, workspaceId, repositoryId));
   });
 
-  // Wiki 绑定：调用者必须同时是 team 成员且对该 Wiki 有 read 权限，
-  // 避免把自己看不见的 Wiki 挂进集合再借集合读它。
+  // 资产绑定（wiki / code_graph 同一条路径）：调用者必须同时是 team 成员，且对该
+  // 资产本身有 read 权限——否则可以把自己看不见的资产挂进 Workspace 再借 Workspace 读它。
   api.post(`${P}/asset/bind`, mw, async (c) => {
     const ctx = buildCtx(c);
     const body = await readJson(c);
     const teamId = str(body, 'team_id');
     const repositoryId = str(body, 'repository_id');
     const assetId = str(body, 'asset_id');
+    const assetType = str(body, 'asset_type') ?? 'wiki';
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    if (!repositoryId || !PROJECT_ID_RE.test(repositoryId)) {
-      return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!repositoryId || !REPOSITORY_ID_RE.test(repositoryId)) {
+      return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     }
-    if (!assetId || !WIKI_ID_RE.test(assetId)) return respondControlError(c, 400, 'INVALID_ASSET_ID');
+    const idPattern = BINDABLE_ASSET_TYPES[assetType];
+    if (!idPattern) return respondControlError(c, 400, 'INVALID_ASSET_TYPE');
+    if (!assetId || !idPattern.test(assetId)) return respondControlError(c, 400, 'INVALID_ASSET_ID');
 
     const teamGate = await requireTeamMember(deps, c, ctx, teamId);
     if ('error' in teamGate) return teamGate.error;
-    const wikiGate = await requireKnowledgeRead(deps, c, ctx, assetId);
-    if ('error' in wikiGate) return wikiGate.error;
+    const assetGate = await requireKnowledgeRead(deps, c, ctx, assetId);
+    if ('error' in assetGate) return assetGate.error;
 
     const kc = deps.knowledgeClientFactory(ctx.instanceId);
-    return runKs(c, () => kc.workspaceBindAsset(teamId, repositoryId, assetId, 'wiki'));
+    return runKs(c, () => kc.workspaceBindAsset(teamId, repositoryId, assetId, assetType));
   });
 
   api.post(`${P}/asset/unbind`, mw, async (c) => {
@@ -487,8 +497,8 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const repositoryId = str(body, 'repository_id');
     const assetId = str(body, 'asset_id');
     if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
-    if (!repositoryId || !PROJECT_ID_RE.test(repositoryId)) {
-      return respondControlError(c, 400, 'INVALID_PROJECT_ID');
+    if (!repositoryId || !REPOSITORY_ID_RE.test(repositoryId)) {
+      return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
     }
     if (!assetId) return respondControlError(c, 400, 'MISSING_ASSET_ID');
     const gate = await requireTeamMember(deps, c, ctx, teamId);
@@ -506,8 +516,8 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     const body = await readJson(c);
     const workspaceId = str(body, 'workspace_id');
     const query = str(body, 'query');
-    if (!workspaceId || !COLLECTION_ID_RE.test(workspaceId)) {
-      return respondControlError(c, 400, 'INVALID_COLLECTION_ID');
+    if (!workspaceId || !WORKSPACE_ID_RE.test(workspaceId)) {
+      return respondControlError(c, 400, 'INVALID_WORKSPACE_ID');
     }
     if (!query) return respondControlError(c, 400, 'MISSING_QUERY');
     const gate = await requireKnowledgeRead(deps, c, ctx, workspaceId);

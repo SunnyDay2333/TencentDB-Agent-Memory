@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   createHarness,
   makeWiki,
-  seedTenProjects,
+  seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
   TEAM_A,
@@ -174,7 +174,7 @@ describe("repository CRUD", () => {
 
 describe("workspace ↔ repository binding", () => {
   it("binds ten repositories into one workspace in a stable order", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const members = h.workspaceStore.listWorkspaceRepositories(SERVICE_A, fixture.workspaceId);
     expect(members).toHaveLength(10);
     expect(members.map((p) => p.name)).toEqual(
@@ -186,7 +186,7 @@ describe("workspace ↔ repository binding", () => {
   });
 
   it("is idempotent — re-binding creates no duplicate row", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[0];
 
     const again = h.workspaceStore.bindRepository(fixture.workspaceId, repositoryId);
@@ -220,7 +220,7 @@ describe("workspace ↔ repository binding", () => {
   });
 
   it("unbinds without deleting the repository", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[3];
     expect(h.workspaceStore.unbindRepository(fixture.workspaceId, repositoryId)).toBe(true);
     expect(h.workspaceStore.listWorkspaceRepositories(SERVICE_A, fixture.workspaceId)).toHaveLength(9);
@@ -265,7 +265,7 @@ describe("repository ↔ asset binding", () => {
   });
 
   it("batch-loads assets for many repositories at once", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const rows = h.workspaceStore.listAssetsForRepositories(fixture.repositoryIds, "wiki");
     expect(rows).toHaveLength(10);
     expect(new Set(rows.map((r) => r.repository_id)).size).toBe(10);
@@ -275,8 +275,8 @@ describe("repository ↔ asset binding", () => {
 
 describe("deletion never cascades into wiki assets", () => {
   it("deleting a workspace keeps repositories and wikis alive", () => {
-    const fixture = seedTenProjects(h);
-    const wikiIds = [...fixture.wikiIdByProject.values()].flat();
+    const fixture = seedTenRepositories(h);
+    const wikiIds = [...fixture.wikiIdsByRepository.values()].flat();
 
     expect(h.workspaceStore.deleteWorkspace(SERVICE_A, fixture.workspaceId)).toBe(true);
     expect(h.workspaceStore.getWorkspaceById(SERVICE_A, fixture.workspaceId)).toBeNull();
@@ -296,9 +296,9 @@ describe("deletion never cascades into wiki assets", () => {
   });
 
   it("deleting a repository keeps its wikis alive and drops only its bindings", () => {
-    const fixture = seedTenProjects(h);
+    const fixture = seedTenRepositories(h);
     const repositoryId = fixture.repositoryIds[0];
-    const wikiId = fixture.wikiIdByProject.get(repositoryId)![0];
+    const wikiId = fixture.wikiIdsByRepository.get(repositoryId)![0];
 
     expect(h.workspaceStore.deleteRepository(SERVICE_A, repositoryId)).toBe(true);
     expect(h.workspaceStore.getRepositoryById(SERVICE_A, repositoryId)).toBeNull();
