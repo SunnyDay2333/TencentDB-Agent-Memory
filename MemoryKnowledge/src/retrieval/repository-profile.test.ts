@@ -205,7 +205,7 @@ describe("profile refresh points", () => {
   it("supports an explicit refresh", async () => {
     const id = ws.repositoryIdByKey.get("gateway")!;
     // Simulate a profile that drifted (e.g. the process missed a change event).
-    ws.profileStore.remove(id);
+    ws.profileStore.remove(SERVICE_A, id);
     expect(ws.profileStore.get(SERVICE_A, id)).toBeNull();
 
     const profile = await ws.profileService.refresh(SERVICE_A, id);
@@ -281,5 +281,28 @@ describe("profile refresh points", () => {
   it("refreshing a repository from another tenant is a no-op, not a leak", async () => {
     const id = ws.repositoryIdByKey.get("gateway")!;
     expect(await ws.profileService.refresh("mem-other", id)).toBeNull();
+    // And crucially it must not have DELETED this tenant's profile on the way out:
+    // "not resolvable in your service" is not permission to remove someone else's row.
+    expect(ws.profileStore.get(SERVICE_A, id)).not.toBeNull();
+
+    const routed = await ws.router.retrieve({
+      serviceId: SERVICE_A,
+      workspaceId: ws.workspaceId,
+      query: "rate limiting buckets",
+      limit: 3,
+      repositoryIds: ws.repositoryIds,
+      repositoryNames: ws.repositoryNames,
+    });
+    expect(routed[0].repositoryId).toBe(id);
+  });
+
+  it("a foreign tenant cannot delete a profile by guessing the repository id", () => {
+    const id = ws.repositoryIdByKey.get("gateway")!;
+    ws.profileStore.remove("mem-other", id);
+    expect(ws.profileStore.get(SERVICE_A, id)).not.toBeNull();
+
+    // The owning tenant still can.
+    ws.profileStore.remove(SERVICE_A, id);
+    expect(ws.profileStore.get(SERVICE_A, id)).toBeNull();
   });
 });

@@ -229,6 +229,16 @@ describe("/tools/call on a repository workspace", () => {
     expect(body.data.stats.selected_repository_count).toBeLessThan(10);
   });
 
+  it("400s a repository_ids entry from the wrong id namespace", async () => {
+    const res = await post("/call", {
+      knowledge_id: fixture.workspaceId,
+      tool_name: "search_wikis",
+      params: { query: "chunking", repository_ids: ["wiki-11111111"] },
+    });
+    expect(res.status).toBe(400);
+    expect((await json(res)).message).toMatch(/repo-/);
+  });
+
   it("400s a search without a query and a bad repository_ids payload", async () => {
     expect(
       (await post("/call", { knowledge_id: fixture.workspaceId, tool_name: "search_wikis", params: {} })).status,

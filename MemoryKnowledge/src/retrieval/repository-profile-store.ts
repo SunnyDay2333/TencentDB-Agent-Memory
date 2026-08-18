@@ -36,8 +36,12 @@ export interface IRepositoryProfileStore {
   get(serviceId: string, repositoryId: string): RepositoryProfile | null;
   /** Profiles for a set of repositories, service-scoped. Order follows `repositoryIds`. */
   getMany(serviceId: string, repositoryIds: string[]): RepositoryProfile[];
-  /** Drop a profile and its lexical row. Safe to call for an unknown id. */
-  remove(repositoryId: string): void;
+  /**
+   * Drop a profile and its lexical row. Service-scoped: a caller can never delete
+   * another tenant's profile by guessing a repository id. Safe to call for an
+   * unknown id.
+   */
+  remove(serviceId: string, repositoryId: string): void;
   /**
    * Lexical search restricted to `repositoryIds` (a Workspace's membership).
    * Returns at most `limit` hits, best first. An empty/unmatched query returns [].
@@ -165,14 +169,24 @@ export class SqliteRepositoryProfileStore implements IRepositoryProfileStore {
     return repositoryIds.map((id) => byId.get(id)).filter((p): p is RepositoryProfile => !!p);
   }
 
-  remove(repositoryId: string): void {
-    this.db
+  remove(serviceId: string, repositoryId: string): void {
+    const result = this.db
       .delete(knowledgeRepositoryProfile)
-      .where(eq(knowledgeRepositoryProfile.repositoryId, repositoryId))
+      .where(
+        and(
+          eq(knowledgeRepositoryProfile.repositoryId, repositoryId),
+          eq(knowledgeRepositoryProfile.serviceId, serviceId),
+        ),
+      )
       .run();
-    this.raw
-      .prepare("DELETE FROM knowledge_repository_profile_fts WHERE repository_id = ?")
-      .run(repositoryId);
+    // The FTS row carries no service_id of its own, so it is only cleared when the
+    // service-scoped delete above actually matched. Otherwise a foreign tenant could
+    // blank another tenant's routing index by guessing an id.
+    if (result.changes > 0) {
+      this.raw
+        .prepare("DELETE FROM knowledge_repository_profile_fts WHERE repository_id = ?")
+        .run(repositoryId);
+    }
   }
 
   /**

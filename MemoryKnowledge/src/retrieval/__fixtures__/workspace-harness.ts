@@ -87,7 +87,7 @@ export async function createMicroserviceWorkspace(
   let profileService: RepositoryProfileService | undefined;
   const h = createHarness({
     onRepositoryChanged: ({ serviceId, repositoryId, deleted }) => {
-      if (deleted) profileService?.remove(repositoryId);
+      if (deleted) profileService?.remove(serviceId, repositoryId);
       else profileService?.refreshQuietly(serviceId, repositoryId);
     },
   });

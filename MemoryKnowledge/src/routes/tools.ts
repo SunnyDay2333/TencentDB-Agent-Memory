@@ -24,7 +24,7 @@ import type { CodeGraphInstancePool } from "../module.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
 import { wrapOk, wrapError, isValidIdSegment, toWorkspaceRepositoryDetail } from "../api-helpers.js";
-import { isWikiId, isCodeGraphId, isWorkspaceId } from "../store/ids.js";
+import { isWikiId, isCodeGraphId, isWorkspaceId, isWorkspaceRepositoryId } from "../store/ids.js";
 
 export interface ToolsRouteDeps {
   wikiService: WikiService;
@@ -491,10 +491,18 @@ async function executeWorkspaceTool(
       }
       let repositoryIds: string[] | undefined;
       if (params.repository_ids !== undefined) {
-        if (!Array.isArray(params.repository_ids) || !params.repository_ids.every((v) => isValidIdSegment(v))) {
-          return Response.json(wrapError(400, "repository_ids must be an array of repository ids"), { status: 400 });
+        // Namespace-strict, like every other id on this service: a `wiki-` id here is a
+        // caller mistake and is named as such, not silently reported as "not a member".
+        if (
+          !Array.isArray(params.repository_ids) ||
+          !params.repository_ids.every((v): v is string => typeof v === "string" && isWorkspaceRepositoryId(v))
+        ) {
+          return Response.json(
+            wrapError(400, "repository_ids must be an array of repo- ids"),
+            { status: 400 },
+          );
         }
-        repositoryIds = params.repository_ids as string[];
+        repositoryIds = params.repository_ids;
       }
 
       // Only `query`, `repository_ids` and `limit` are forwarded. Retrieval

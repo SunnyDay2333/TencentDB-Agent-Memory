@@ -76,8 +76,10 @@ export class RepositoryProfileService {
   async refresh(serviceId: string, repositoryId: string): Promise<RepositoryProfile | null> {
     const repository = this.workspaceStore.getRepositoryById(serviceId, repositoryId);
     if (!repository) {
-      // A deleted repository must not keep routing traffic to itself.
-      this.profileStore.remove(repositoryId);
+      // A deleted repository must not keep routing traffic to itself. The removal is
+      // service-scoped, so "not resolvable in THIS service" cannot be used to delete
+      // another tenant's profile by guessing an id.
+      this.profileStore.remove(serviceId, repositoryId);
       return null;
     }
 
@@ -151,7 +153,7 @@ export class RepositoryProfileService {
   }
 
   /** Drop a repository's profile. Called when the repository itself is deleted. */
-  remove(repositoryId: string): void {
-    this.profileStore.remove(repositoryId);
+  remove(serviceId: string, repositoryId: string): void {
+    this.profileStore.remove(serviceId, repositoryId);
   }
 }

@@ -126,7 +126,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     // Workspace CRUD stays ignorant of retrieval: it announces a change and the
     // retrieval side decides what to do with it. Best-effort by contract.
     onRepositoryChanged: ({ serviceId, repositoryId, deleted }) => {
-      if (deleted) repositoryProfileService?.remove(repositoryId);
+      if (deleted) repositoryProfileService?.remove(serviceId, repositoryId);
       else repositoryProfileService?.refreshQuietly(serviceId, repositoryId);
     },
   });

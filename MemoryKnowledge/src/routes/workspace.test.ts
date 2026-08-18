@@ -95,14 +95,23 @@ describe("workspace endpoints", () => {
     expect(got.data.repositories).toEqual([]);
   });
 
-  it("lists workspaces of a team with a total", async () => {
+  it("lists workspaces of a team with a total, scoped to that team", async () => {
     await createWorkspace("A");
     await createWorkspace("B");
     await createWorkspace("OtherTeam", TEAM_B);
 
     const body = await json(await post("/list", { team_id: TEAM_A }));
     expect(body.data.total).toBe(2);
-    expect(body.data.items.map((i: any) => i.name)).toEqual(["A", "B"]);
+    // Insertion order is NOT the contract: the store orders by (created_at,
+    // workspace_id), and two workspaces created in the same millisecond fall through to
+    // the random id. Assert the contract that actually holds — team scoping, plus a
+    // stable order across repeated reads.
+    expect(body.data.items.map((i: any) => i.name).sort()).toEqual(["A", "B"]);
+
+    const again = await json(await post("/list", { team_id: TEAM_A }));
+    expect(again.data.items.map((i: any) => i.workspace_id)).toEqual(
+      body.data.items.map((i: any) => i.workspace_id),
+    );
   });
 
   it("updates and 409s on a name collision", async () => {
