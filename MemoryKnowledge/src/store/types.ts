@@ -360,6 +360,16 @@ export interface IWorkspaceStore {
   bindAsset(repositoryId: string, assetType: RepositoryAssetType, assetId: string): CreateResult<RepositoryAssetBindingRow>;
   unbindAsset(repositoryId: string, assetType: RepositoryAssetType, assetId: string): boolean;
   listRepositoryAssets(repositoryId: string, assetType?: RepositoryAssetType): RepositoryAssetBindingRow[];
+  /**
+   * Reverse lookup: which repositories bind this asset. One wiki can be bound by many
+   * repositories, so an asset-side change (ingest, delete) has to fan back out to all of
+   * them. Service-scoped through the repository rows.
+   */
+  listRepositoriesByAsset(
+    serviceId: string,
+    assetType: RepositoryAssetType,
+    assetId: string,
+  ): string[];
 }
 
 // ───────────────────────── Store interface ─────────────────────────

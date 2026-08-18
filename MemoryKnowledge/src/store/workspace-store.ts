@@ -591,6 +591,36 @@ export class SqliteWorkspaceStore implements IWorkspaceStore {
   }
 
   /**
+   * Reverse lookup: repositories binding one asset. The join to `knowledge_repository`
+   * re-applies the service filter and drops deleted repositories, so a caller can never
+   * fan out into another tenant through a shared asset id.
+   */
+  listRepositoriesByAsset(
+    serviceId: string,
+    assetType: RepositoryAssetType,
+    assetId: string,
+  ): string[] {
+    return this.db
+      .select({ repositoryId: knowledgeRepository.repositoryId })
+      .from(knowledgeRepositoryAsset)
+      .innerJoin(
+        knowledgeRepository,
+        eq(knowledgeRepositoryAsset.repositoryId, knowledgeRepository.repositoryId),
+      )
+      .where(
+        and(
+          eq(knowledgeRepositoryAsset.assetType, assetType),
+          eq(knowledgeRepositoryAsset.assetId, assetId),
+          eq(knowledgeRepository.serviceId, serviceId),
+          isNull(knowledgeRepository.deletedAt),
+        ),
+      )
+      .orderBy(asc(knowledgeRepository.repositoryId))
+      .all()
+      .map((r) => r.repositoryId);
+  }
+
+  /**
    * Asset bindings for several repositories in one query — a workspace search expands
    * its whole repository set at once and must not fire N queries per search.
    */

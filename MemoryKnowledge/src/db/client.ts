@@ -223,6 +223,43 @@ export function migrate(_db: Db, raw: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_kra_asset
       ON knowledge_repository_asset(asset_type, asset_id);
+
+    -- ── Repository routing profile ──
+    -- Deterministic, regenerated content: name + description + tags + bound wiki
+    -- names + wiki page titles. It answers "which repositories should this query go
+    -- to?" and nothing else, so it is safe to drop and rebuild at any time.
+
+    CREATE TABLE IF NOT EXISTS knowledge_repository_profile (
+      repository_id        TEXT PRIMARY KEY,
+      service_id           TEXT NOT NULL,
+      team_id              TEXT NOT NULL,
+      name                 TEXT NOT NULL,
+      description          TEXT,
+      tags_json            TEXT,
+      repository_url       TEXT,
+      default_branch       TEXT,
+      wiki_titles_json     TEXT,
+      wiki_page_hints_json TEXT,
+      search_text          TEXT NOT NULL,
+      updated_at           INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_krp_team
+      ON knowledge_repository_profile(service_id, team_id);
+
+    -- FTS5 lexical index over the profile, split into weightable columns so the
+    -- router can score a name match above a page-title match. Token text is
+    -- pre-tokenised by the SAME tokenizer the wiki engine uses, so CJK bigrams and
+    -- English word handling stay identical between routing and wiki search — there
+    -- is exactly one tokenizer in this service.
+    CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_repository_profile_fts USING fts5(
+      repository_id UNINDEXED,
+      name_tok,
+      description_tok,
+      tags_tok,
+      wiki_tok,
+      tokenize = 'unicode61 remove_diacritics 0'
+    );
   `);
 
   // Column migrations — SQLite ALTER TABLE ADD COLUMN is not idempotent,

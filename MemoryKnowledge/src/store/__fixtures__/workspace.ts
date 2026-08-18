@@ -8,7 +8,7 @@
 import { createDb, migrate, type Db } from "../../db/client.js";
 import { SqliteKnowledgeStore } from "../sqlite-store.js";
 import { SqliteWorkspaceStore } from "../workspace-store.js";
-import { WorkspaceService } from "../workspace-service.js";
+import { WorkspaceService, type RepositoryChangeListener } from "../workspace-service.js";
 import type { WikiRow, CodeGraphRow } from "../types.js";
 
 export const SERVICE_A = "mem-a";
@@ -26,11 +26,23 @@ export interface TestHarness {
   remigrate(): void;
 }
 
-export function createHarness(): TestHarness {
+export interface HarnessOptions {
+  /**
+   * Retrieval-side hook, matching the production wiring. Left off by default so store /
+   * service tests stay free of retrieval concerns.
+   */
+  onRepositoryChanged?: RepositoryChangeListener;
+}
+
+export function createHarness(opts: HarnessOptions = {}): TestHarness {
   const { db, raw } = createDb({ path: ":memory:" });
   const assetStore = new SqliteKnowledgeStore(db);
   const workspaceStore = new SqliteWorkspaceStore(db);
-  const service = new WorkspaceService({ store: workspaceStore, assetStore });
+  const service = new WorkspaceService({
+    store: workspaceStore,
+    assetStore,
+    ...(opts.onRepositoryChanged ? { onRepositoryChanged: opts.onRepositoryChanged } : {}),
+  });
   return {
     db,
     raw,

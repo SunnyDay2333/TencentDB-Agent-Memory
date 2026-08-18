@@ -1,0 +1,55 @@
+/**
+ * Workspace retrieval barrel — the "retrieval brain" that sits behind
+ * `POST /v3/workspace/wiki/search`.
+ *
+ *     query
+ *       → WorkspaceRetriever          (orchestration, failure isolation, stats)
+ *          → RepositoryRetriever      (which repositories?)
+ *          → wiki search per asset    (the EXISTING single-wiki engine, reused as-is)
+ *          → Evidence normalisation
+ *          → EvidenceReranker         (one comparable ordering across repositories)
+ *
+ * Each stage is a separate module with one job. The surrounding pipeline — tenancy,
+ * bindings, partial failure, telemetry — is the pre-existing machinery and is reused
+ * rather than rebuilt.
+ */
+
+export { resolveWorkspaceRetrievalConfig, WORKSPACE_RETRIEVAL_DEFAULTS } from "./config.js";
+export type {
+  WorkspaceRetrievalConfig,
+  RepositoryRoutingConfig,
+  WikiRetrievalConfig,
+  RerankConfig,
+  RepositoryProfileConfig,
+  RetrievalMode,
+} from "./config.js";
+
+export { buildRepositoryProfile, profileFieldTexts, PROFILE_MATCH_FIELDS } from "./repository-profile.js";
+export type {
+  RepositoryProfile,
+  RepositoryProfileInput,
+  ProfileMatchField,
+} from "./repository-profile.js";
+
+export { SqliteRepositoryProfileStore, buildMatchExpression } from "./repository-profile-store.js";
+export type { IRepositoryProfileStore, ProfileLexicalHit } from "./repository-profile-store.js";
+
+export { RepositoryProfileService } from "./repository-profile-service.js";
+export type {
+  RepositoryProfileServiceOptions,
+  WikiPageTitlesFn,
+} from "./repository-profile-service.js";
+
+export { LexicalRepositoryRetriever, ExhaustiveRepositoryRetriever } from "./repository-retriever.js";
+export type {
+  RepositoryRetriever,
+  RepositoryCandidate,
+  RepositoryRetrieveParams,
+  RoutingSource,
+} from "./repository-retriever.js";
+
+export type {
+  KnowledgeEvidence,
+  KnowledgeEvidenceSourceType,
+  WikiEvidenceMetadata,
+} from "./evidence.js";

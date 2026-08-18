@@ -247,6 +247,34 @@ export const knowledgeRepositoryAsset = sqliteTable(
   ],
 );
 
+// ───────────────────────── knowledge_repository_profile ─────────────────────────
+// A small, deterministic routing document per Repository. NOT a second knowledge
+// base: it holds names, tags and page TITLES — never wiki page content — and exists
+// only to answer "which repositories should this query be sent to?".
+//
+// The searchable side lives in the FTS5 companion table created in db/client.ts
+// (`knowledge_repository_profile_fts`); this table is the readable source of truth
+// that the FTS rows are rebuilt from.
+
+export const knowledgeRepositoryProfile = sqliteTable("knowledge_repository_profile", {
+  repositoryId: text("repository_id").primaryKey(),
+  serviceId: text("service_id").notNull(),
+  teamId: text("team_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  /** JSON string array. */
+  tagsJson: text("tags_json"),
+  repositoryUrl: text("repository_url"),
+  defaultBranch: text("default_branch"),
+  /** JSON string array of bound wiki names. */
+  wikiTitlesJson: text("wiki_titles_json"),
+  /** JSON string array of wiki page titles — lightweight metadata, never page bodies. */
+  wikiPageHintsJson: text("wiki_page_hints_json"),
+  /** Human-readable concatenation of everything above; capped by server config. */
+  searchText: text("search_text").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 // ───────────────────────── Type exports ─────────────────────────
 
 export type KnowledgeCodeGraph = typeof knowledgeCodeGraph.$inferSelect;
@@ -258,6 +286,7 @@ export type KnowledgeWorkspace = typeof knowledgeWorkspace.$inferSelect;
 export type KnowledgeRepository = typeof knowledgeRepository.$inferSelect;
 export type KnowledgeWorkspaceRepository = typeof knowledgeWorkspaceRepository.$inferSelect;
 export type KnowledgeRepositoryAsset = typeof knowledgeRepositoryAsset.$inferSelect;
+export type KnowledgeRepositoryProfile = typeof knowledgeRepositoryProfile.$inferSelect;
 
 /** Data format version constants (reserved field). */
 export const CODE_DATA_VERSION = 0;

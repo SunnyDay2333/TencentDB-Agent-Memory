@@ -70,19 +70,53 @@ export interface RepositoryWithAssets {
   assets: RepositoryAssetBindingRow[];
 }
 
+/**
+ * Notified whenever a repository's routing-relevant state changes: created, metadata
+ * updated, an asset bound or unbound, or deleted (`deleted: true`).
+ *
+ * This is the ONLY coupling between Workspace CRUD and retrieval, and it points the
+ * safe way: CRUD announces a change, retrieval decides what to do with it. The service
+ * has no idea what a profile is, works fine with no listener attached, and must never
+ * fail an operation because a listener did — so implementations are expected to be
+ * best-effort and non-throwing.
+ */
+export type RepositoryChangeListener = (change: {
+  serviceId: string;
+  repositoryId: string;
+  deleted?: boolean;
+}) => void;
+
 export interface WorkspaceServiceOptions {
   store: IWorkspaceStore;
   /** Wiki/code-graph metadata store — used to validate asset bindings. */
   assetStore: IKnowledgeStore;
+  /** Optional retrieval-side hook; see `RepositoryChangeListener`. */
+  onRepositoryChanged?: RepositoryChangeListener;
 }
 
 export class WorkspaceService {
   private readonly store: IWorkspaceStore;
   private readonly assetStore: IKnowledgeStore;
+  private readonly onRepositoryChanged?: RepositoryChangeListener;
 
   constructor(opts: WorkspaceServiceOptions) {
     this.store = opts.store;
     this.assetStore = opts.assetStore;
+    this.onRepositoryChanged = opts.onRepositoryChanged;
+  }
+
+  /**
+   * Announce a routing-relevant change. Swallows listener errors on purpose: the
+   * caller's write has already committed, and a broken retrieval hook must not turn a
+   * successful create/bind into a failure the user has to retry.
+   */
+  private notifyRepositoryChanged(serviceId: string, repositoryId: string, deleted = false): void {
+    if (!this.onRepositoryChanged) return;
+    try {
+      this.onRepositoryChanged({ serviceId, repositoryId, deleted });
+    } catch {
+      /* best-effort by contract */
+    }
   }
 
   // ═══════════════════════ Workspace ═══════════════════════
@@ -123,7 +157,9 @@ export class WorkspaceService {
   // ═══════════════════════ Repository ═══════════════════════
 
   createRepository(input: CreateWorkspaceRepositoryInput): { row: WorkspaceRepositoryRow; existed: boolean } {
-    return this.store.createRepository(input);
+    const result = this.store.createRepository(input);
+    this.notifyRepositoryChanged(input.service_id, result.row.repository_id);
+    return result;
   }
 
   getRepository(serviceId: string, repositoryId: string): WorkspaceRepositoryRow | null {
@@ -143,7 +179,11 @@ export class WorkspaceService {
     repositoryId: string,
     patch: WorkspaceRepositoryPatch,
   ): WorkspaceRepositoryRow | null {
-    return this.store.updateRepository(serviceId, repositoryId, patch);
+    const updated = this.store.updateRepository(serviceId, repositoryId, patch);
+    // Name / description / tags / urls / branch all feed routing, so any successful
+    // metadata update is a routing-relevant change.
+    if (updated) this.notifyRepositoryChanged(serviceId, repositoryId);
+    return updated;
   }
 
   /**
@@ -151,7 +191,9 @@ export class WorkspaceService {
    * the bound wikis themselves stay alive and queryable on their own.
    */
   deleteRepository(serviceId: string, repositoryId: string): boolean {
-    return this.store.deleteRepository(serviceId, repositoryId);
+    const deleted = this.store.deleteRepository(serviceId, repositoryId);
+    if (deleted) this.notifyRepositoryChanged(serviceId, repositoryId, true);
+    return deleted;
   }
 
   // ═══════════════════════ Workspace ↔ Repository ═══════════════════════
@@ -244,6 +286,7 @@ export class WorkspaceService {
     if (asset.team_id !== repository.team_id) return { kind: "team_mismatch" };
 
     const { existed } = this.store.bindAsset(repositoryId, assetType, assetId);
+    if (!existed) this.notifyRepositoryChanged(serviceId, repositoryId);
     return { kind: "ok", created: !existed };
   }
 
@@ -280,6 +323,7 @@ export class WorkspaceService {
     // Unbind never checks that the asset still exists: a binding whose wiki was deleted
     // is exactly the binding an operator most needs to be able to remove.
     const removed = this.store.unbindAsset(repositoryId, assetType, assetId);
+    if (removed) this.notifyRepositoryChanged(serviceId, repositoryId);
     return { kind: "ok", removed };
   }
 
