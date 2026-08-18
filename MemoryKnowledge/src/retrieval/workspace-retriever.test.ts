@@ -229,10 +229,13 @@ describe("partial failure isolation", () => {
 
   it("reports a slow wiki as a timeout instead of hanging", async () => {
     const slowWiki = ws.wikiIdByKey.get("auth-service")!;
-    ws.config.wiki.timeoutMs = 20;
+    // A wide margin on both sides: the healthy wikis are synchronous fixture calls and
+    // must never be at risk of tripping the budget, and the slow one must never finish
+    // inside it, however loaded the machine is.
+    ws.config.wiki.timeoutMs = 100;
     retriever = build({
       searchWiki: async (wikiId, query, limit) => {
-        if (wikiId === slowWiki) await new Promise((r) => setTimeout(r, 200));
+        if (wikiId === slowWiki) await new Promise((r) => setTimeout(r, 5_000));
         return ws.searchWiki(wikiId, query, limit);
       },
       now: () => Date.now(),

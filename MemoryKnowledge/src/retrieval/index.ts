@@ -48,8 +48,39 @@ export type {
   RoutingSource,
 } from "./repository-retriever.js";
 
+export { candidateId } from "./evidence.js";
 export type {
   KnowledgeEvidence,
   KnowledgeEvidenceSourceType,
+  EvidenceRankingSource,
   WikiEvidenceMetadata,
 } from "./evidence.js";
+
+export {
+  FallbackEvidenceReranker,
+  LlmEvidenceReranker,
+  rankByFallback,
+  parseRerankResponse,
+  buildRerankBatches,
+} from "./reranker.js";
+export type {
+  EvidenceReranker,
+  RerankParams,
+  RerankChatFn,
+  LlmEvidenceRerankerOptions,
+} from "./reranker.js";
+
+export { WorkspaceRetriever } from "./workspace-retriever.js";
+export type {
+  WorkspaceRetrieverOptions,
+  WorkspaceSearchParams,
+  WorkspaceSearchOutcome,
+  WorkspaceSearchResponse,
+  WorkspaceSearchStats,
+  WorkspaceSearchDebug,
+  RepositoryGroup,
+  SelectedRepository,
+  WikiFailure,
+  WikiFailureReason,
+  WikiSearchFn,
+} from "./workspace-retriever.js";

@@ -33,9 +33,10 @@ import {
   SqliteRepositoryProfileStore,
   RepositoryProfileService,
   LexicalRepositoryRetriever,
+  LlmEvidenceReranker,
+  type EvidenceReranker,
   type WorkspaceRetrievalConfig,
 } from "./retrieval/index.js";
-import { LlmEvidenceReranker, type EvidenceReranker } from "./retrieval/reranker.js";
 import { indexProject, openIndex, syncIndex, getStats, closeIndex, type CodeGraphInstance } from "./engines/code/index.js";
 import { SourceFetcherRegistry } from "./source-fetcher/index.js";
 import { createLogger } from "./logger.js";
