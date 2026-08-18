@@ -451,10 +451,10 @@ export interface MemoryContentClearResult {
 }
 
 /**
- * Knowledge entity 类型。`project-collection` 对应 meta 侧的
- * `asset_type = project_collection`（连字符 / 下划线是两层各自的既有约定）。
+ * Knowledge entity 类型。`workspace` 与 meta 侧的 `asset_type = workspace`
+ * 同名同义：Team → Workspace → Repository → Wiki/CodeGraph 的复合知识资产。
  */
-export type KnowledgeType = "wiki" | "code-graph" | "project-collection";
+export type KnowledgeType = "wiki" | "code-graph" | "workspace";
 
 export interface KnowledgeEntity {
   knowledge_id: string;

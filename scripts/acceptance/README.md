@@ -10,7 +10,7 @@ TDAI_SERVICE_ID=<instance-id> \
 TDAI_TEAM_ID=<team-id> \
 TDAI_USER_KEY=<user-key> \
 TDAI_AGENT_ID=<optional-agent-id> \
-node scripts/acceptance/project-collection-phase1-2.mjs
+node scripts/acceptance/workspace-phase1-2.mjs
 ```
 
 Optional endpoints default to the local global-images deployment:

@@ -312,6 +312,46 @@ export class SqliteMetadataStore implements IMetadataStore {
     `);
     this.migrateUserTypeColumn();
     this.migrateLegacyUserKeys();
+    this.migrateProjectCollectionToWorkspace();
+  }
+
+  /**
+   * 存量库：把 ProjectCollection 原型的资产类型 / 资产 ID 迁到 Workspace 命名。
+   *
+   *   asset_type  'project_collection' → 'workspace'
+   *   asset_id    'pc-<suffix>'        → 'ws-<suffix>'（与 Knowledge Service 侧
+   *                                     的 workspace_id 迁移用同一条规则，保证
+   *                                     asset_id == workspace_id 依然成立）
+   *   config      'project_collection.enabled' → 'workspace.enabled'
+   *
+   * 幂等：每条 UPDATE 的 WHERE 都只匹配旧值，跑完一次后再跑不会命中任何行。
+   * 三张表一起改：meta_assets（资产本体）、meta_agent_fixed_assets（Agent 固定
+   * 资产绑定）、meta_asset_acl（ACL 主体授权），漏掉任何一张都会让绑定或授权指向
+   * 一个已不存在的 asset_id。
+   */
+  private migrateProjectCollectionToWorkspace(): void {
+    const renameId = "'ws-' || substr(asset_id, 4)";
+    const isLegacyId = "asset_id LIKE 'pc-%'";
+    this.db.exec(`
+      UPDATE meta_assets
+         SET asset_type = 'workspace',
+             asset_id = CASE WHEN ${isLegacyId} THEN ${renameId} ELSE asset_id END
+       WHERE asset_type = 'project_collection';
+
+      UPDATE meta_agent_fixed_assets
+         SET asset_type = 'workspace',
+             asset_id = CASE WHEN ${isLegacyId} THEN ${renameId} ELSE asset_id END
+       WHERE asset_type = 'project_collection';
+
+      UPDATE meta_asset_acl
+         SET asset_id = ${renameId}
+       WHERE ${isLegacyId};
+
+      UPDATE meta_config_params
+         SET param_name = 'workspace.enabled',
+             description = '是否允许使用 Workspace（跨仓库知识工作区）类资产'
+       WHERE param_name = 'project_collection.enabled';
+    `);
   }
 
   private migrateUserTypeColumn(): void {

@@ -13,7 +13,7 @@
  * between calls and make results unreproducible.
  *
  * The sum matters when one document is reachable through several lists; with the
- * `project_id + wiki_id + page_ref` dedup key that normally means a duplicate candidate
+ * `repository_id + wiki_id + page_ref` dedup key that normally means a duplicate candidate
  * from one engine, so the general form is kept rather than assuming a single term.
  *
  * Ordering is fully deterministic — equal scores fall through a fixed tie-break chain
@@ -24,10 +24,10 @@
 export const RRF_K = 60;
 
 export interface RankedCandidate<T> {
-  /** Dedup identity: `project_id + wiki_id + page_ref`. */
+  /** Dedup identity: `repository_id + wiki_id + page_ref`. */
   key: string;
   /** Position of the owning project inside the collection — first tie-break. */
-  projectOrder: number;
+  repositoryOrder: number;
   /** Second tie-break. */
   wikiId: string;
   /** Third tie-break. */
@@ -65,7 +65,7 @@ export function fuseByRrf<T>(candidates: RankedCandidate<T>[], k: number = RRF_K
     score: number;
     occurrences: number;
     bestRank: number;
-    projectOrder: number;
+    repositoryOrder: number;
     wikiId: string;
     pageRef: string;
     payload: T;
@@ -80,7 +80,7 @@ export function fuseByRrf<T>(candidates: RankedCandidate<T>[], k: number = RRF_K
         score: rrfContribution(c.localRank, k),
         occurrences: 1,
         bestRank: c.localRank,
-        projectOrder: c.projectOrder,
+        repositoryOrder: c.repositoryOrder,
         wikiId: c.wikiId,
         pageRef: c.pageRef,
         payload: c.payload,
@@ -93,7 +93,7 @@ export function fuseByRrf<T>(candidates: RankedCandidate<T>[], k: number = RRF_K
     // local_rank / raw_score describe the best hit, not an arbitrary duplicate.
     if (c.localRank < existing.bestRank) {
       existing.bestRank = c.localRank;
-      existing.projectOrder = c.projectOrder;
+      existing.repositoryOrder = c.repositoryOrder;
       existing.wikiId = c.wikiId;
       existing.pageRef = c.pageRef;
       existing.payload = c.payload;
@@ -103,7 +103,7 @@ export function fuseByRrf<T>(candidates: RankedCandidate<T>[], k: number = RRF_K
   return [...byKey.values()]
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
-      if (a.projectOrder !== b.projectOrder) return a.projectOrder - b.projectOrder;
+      if (a.repositoryOrder !== b.repositoryOrder) return a.repositoryOrder - b.repositoryOrder;
       if (a.wikiId !== b.wikiId) return a.wikiId < b.wikiId ? -1 : 1;
       if (a.pageRef !== b.pageRef) return a.pageRef < b.pageRef ? -1 : 1;
       return 0;

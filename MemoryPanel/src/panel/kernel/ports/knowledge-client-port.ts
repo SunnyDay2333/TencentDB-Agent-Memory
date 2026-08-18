@@ -151,14 +151,14 @@ export interface CodeGraphToolResult {
   isError: boolean;
 }
 
-// ── Project Collection（项目知识集）──
-// 复合知识资产：Collection(pc-) → Project(proj-) → Wiki(wiki-)。
-// 对齐 KS /v3/project-collection/*（见 MemoryKnowledge/openapi.yaml）。
+// ── Repository Workspace（知识工作区）──
+// 复合知识资产：Workspace(ws-) → Repository(repo-) → Wiki(wiki-)。
+// 对齐 KS /v3/workspace/*（见 MemoryKnowledge/openapi.yaml）。
 
 export type AssetVisibility = 'private' | 'team' | 'restricted' | 'agent' | 'task';
 
-export interface ProjectCollectionDetail {
-  collection_id: string;
+export interface WorkspaceDetail {
+  workspace_id: string;
   team_id: string;
   name: string;
   description: string | null;
@@ -169,13 +169,13 @@ export interface ProjectCollectionDetail {
   /** 工具自发现基址（含 /v3），供 Agent 调 tools/list|call。 */
   service_url: string | null;
   status: 'ready';
-  type: 'project-collection';
+  type: 'workspace';
   created_at: string;
   updated_at: string;
 }
 
-export interface KnowledgeProjectDetail {
-  project_id: string;
+export interface WorkspaceRepositoryDetail {
+  repository_id: string;
   team_id: string;
   name: string;
   description: string | null;
@@ -188,47 +188,47 @@ export interface KnowledgeProjectDetail {
   updated_at: string;
 }
 
-export interface ProjectAssetBinding {
+export interface RepositoryAssetBinding {
   asset_type: 'wiki' | 'code_graph';
   asset_id: string;
   created_at: string;
 }
 
-/** `/project-collection/get` 返回：Collection 详情 + 其 Project 列表。 */
-export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
-  project_count: number;
+/** `/workspace/get` 返回：Workspace 详情 + 其 Repository 列表。 */
+export interface WorkspaceWithRepositories extends WorkspaceDetail {
+  repository_count: number;
   wiki_binding_count: number;
   unique_wiki_count: number;
-  projects: KnowledgeProjectDetail[];
+  repositories: WorkspaceRepositoryDetail[];
 }
 
-/** `/project-collection/project/get` 返回：Project 详情 + 绑定资产 + 所属集合。 */
-export interface KnowledgeProjectWithBindings extends KnowledgeProjectDetail {
-  assets: ProjectAssetBinding[];
-  collection_ids: string[];
+/** `/workspace/repository/get` 返回：Repository 详情 + 绑定资产 + 所属集合。 */
+export interface WorkspaceRepositoryWithBindings extends WorkspaceRepositoryDetail {
+  assets: RepositoryAssetBinding[];
+  workspace_ids: string[];
 }
 
-export interface ProjectCollectionListResult {
-  items: ProjectCollectionDetail[];
+export interface WorkspaceListResult {
+  items: WorkspaceDetail[];
   total: number;
 }
 
-export interface KnowledgeProjectListResult {
-  items: KnowledgeProjectDetail[];
+export interface WorkspaceRepositoryListResult {
+  items: WorkspaceRepositoryDetail[];
   total: number;
-  /** 仅按 collection_id 查询时返回。 */
-  collection?: { collection_id: string; name: string };
+  /** 仅按 workspace_id 查询时返回。 */
+  workspace?: { workspace_id: string; name: string };
 }
 
-export interface ProjectBindResult {
-  collection_id: string;
-  project_id: string;
+export interface RepositoryBindResult {
+  workspace_id: string;
+  repository_id: string;
   created?: boolean;
   removed?: boolean;
 }
 
 export interface AssetBindResult {
-  project_id: string;
+  repository_id: string;
   asset_type: string;
   asset_id: string;
   created?: boolean;
@@ -237,8 +237,8 @@ export interface AssetBindResult {
 
 /** 一条可追溯证据（跨项目搜索结果项）。 */
 export interface KnowledgeEvidence {
-  project_id: string;
-  project_name: string;
+  repository_id: string;
+  repository_name: string;
   source_type: 'wiki' | 'code';
   asset_id: string;
   title: string;
@@ -252,8 +252,8 @@ export interface KnowledgeEvidence {
   metadata: Record<string, unknown>;
 }
 
-export interface CrossWikiSearchStats {
-  project_count: number;
+export interface WorkspaceSearchStats {
+  repository_count: number;
   wiki_binding_count: number;
   unique_wiki_count: number;
   /** @deprecated `wiki_binding_count` 的别名。 */
@@ -267,33 +267,33 @@ export interface CrossWikiSearchStats {
 }
 
 export interface CrossWikiSearchResult {
-  collection: { collection_id: string; name: string };
+  workspace: { workspace_id: string; name: string };
   query: string;
   results: KnowledgeEvidence[];
   groups: Array<{
-    project_id: string;
-    project_name: string;
+    repository_id: string;
+    repository_name: string;
     result_count: number;
     result_indexes: number[];
   }>;
   failures: Array<{
-    project_id: string;
-    project_name: string;
+    repository_id: string;
+    repository_name: string;
     asset_id: string;
     reason: 'not_found' | 'not_ready' | 'error';
     message?: string;
     status?: string;
   }>;
-  stats: CrossWikiSearchStats;
+  stats: WorkspaceSearchStats;
 }
 
-export interface ProjectCollectionCreateInput {
+export interface WorkspaceCreateInput {
   name: string;
   description?: string | null;
   visibility?: AssetVisibility;
 }
 
-export interface KnowledgeProjectCreateInput {
+export interface WorkspaceRepositoryCreateInput {
   name: string;
   description?: string | null;
   repository_urls?: string[];
@@ -303,7 +303,7 @@ export interface KnowledgeProjectCreateInput {
 
 export interface CrossWikiSearchInput {
   query: string;
-  project_ids?: string[];
+  repository_ids?: string[];
   limit?: number;
   per_wiki_limit?: number;
 }
@@ -344,26 +344,26 @@ export interface KnowledgeClientPort {
   codeGraphUpdateMeta(codeGraphId: string, patch: { repo_name?: string; summary?: string | null }): Promise<CodeGraphDetail>;
   codeGraphQuery(codeGraphId: string, tool: string, params: Record<string, unknown>): Promise<CodeGraphToolResult>;
 
-  // ── Project Collection ──
+  // ── Repository Workspace ──
   // create/list 与绑定类带 team_id（KS 侧再校验归属）；其余 id-only 寻址，
   // 由 KS 按 service_id 收敛，Panel 侧另有 meta_asset 权限门控。
-  projectCollectionCreate(teamId: string, input: ProjectCollectionCreateInput, userId?: string): Promise<ProjectCollectionDetail>;
-  projectCollectionGet(collectionId: string): Promise<ProjectCollectionWithProjects>;
-  projectCollectionList(teamId: string, opts?: { limit?: number; offset?: number }): Promise<ProjectCollectionListResult>;
-  projectCollectionUpdate(collectionId: string, patch: { name?: string; description?: string | null; visibility?: AssetVisibility }): Promise<ProjectCollectionDetail>;
-  projectCollectionDelete(collectionId: string): Promise<{ collection_id: string; deleted: boolean }>;
+  workspaceCreate(teamId: string, input: WorkspaceCreateInput, userId?: string): Promise<WorkspaceDetail>;
+  workspaceGet(workspaceId: string): Promise<WorkspaceWithRepositories>;
+  workspaceList(teamId: string, opts?: { limit?: number; offset?: number }): Promise<WorkspaceListResult>;
+  workspaceUpdate(workspaceId: string, patch: { name?: string; description?: string | null; visibility?: AssetVisibility }): Promise<WorkspaceDetail>;
+  workspaceDelete(workspaceId: string): Promise<{ workspace_id: string; deleted: boolean }>;
 
-  knowledgeProjectCreate(teamId: string, input: KnowledgeProjectCreateInput, userId?: string): Promise<KnowledgeProjectDetail>;
-  knowledgeProjectGet(projectId: string): Promise<KnowledgeProjectWithBindings>;
-  /** 传 collectionId 列该集合成员；传 teamId 列团队全部。 */
-  knowledgeProjectList(params: { collectionId?: string; teamId?: string; limit?: number; offset?: number }): Promise<KnowledgeProjectListResult>;
-  knowledgeProjectUpdate(projectId: string, patch: { name?: string; description?: string | null; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility }): Promise<KnowledgeProjectDetail>;
-  knowledgeProjectDelete(projectId: string): Promise<{ project_id: string; deleted: boolean }>;
+  workspaceRepositoryCreate(teamId: string, input: WorkspaceRepositoryCreateInput, userId?: string): Promise<WorkspaceRepositoryDetail>;
+  workspaceRepositoryGet(repositoryId: string): Promise<WorkspaceRepositoryWithBindings>;
+  /** 传 workspaceId 列该集合成员；传 teamId 列团队全部。 */
+  workspaceRepositoryList(params: { workspaceId?: string; teamId?: string; limit?: number; offset?: number }): Promise<WorkspaceRepositoryListResult>;
+  workspaceRepositoryUpdate(repositoryId: string, patch: { name?: string; description?: string | null; repository_urls?: string[]; tags?: string[]; visibility?: AssetVisibility }): Promise<WorkspaceRepositoryDetail>;
+  workspaceRepositoryDelete(repositoryId: string): Promise<{ repository_id: string; deleted: boolean }>;
 
-  projectCollectionBindProject(teamId: string, collectionId: string, projectId: string, position?: number): Promise<ProjectBindResult>;
-  projectCollectionUnbindProject(teamId: string, collectionId: string, projectId: string): Promise<ProjectBindResult>;
-  projectCollectionBindAsset(teamId: string, projectId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
-  projectCollectionUnbindAsset(teamId: string, projectId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
+  workspaceBindRepository(teamId: string, workspaceId: string, repositoryId: string, position?: number): Promise<RepositoryBindResult>;
+  workspaceUnbindRepository(teamId: string, workspaceId: string, repositoryId: string): Promise<RepositoryBindResult>;
+  workspaceBindAsset(teamId: string, repositoryId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
+  workspaceUnbindAsset(teamId: string, repositoryId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
 
-  projectCollectionWikiSearch(collectionId: string, input: CrossWikiSearchInput): Promise<CrossWikiSearchResult>;
+  workspaceWikiSearch(workspaceId: string, input: CrossWikiSearchInput): Promise<CrossWikiSearchResult>;
 }

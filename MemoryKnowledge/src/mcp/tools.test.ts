@@ -11,9 +11,9 @@ import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
 
 import { MCP_TOOLS } from "./tools.js";
-import { createProjectCollectionRoutes } from "../routes/project-collection.js";
-import { ProjectCollectionSearchService } from "../store/index.js";
-import { createHarness, seedTenProjects, SERVICE_A } from "../store/__fixtures__/project-collection.js";
+import { createWorkspaceRoutes } from "../routes/workspace.js";
+import { WorkspaceRetriever } from "../store/index.js";
+import { createHarness, seedTenProjects, SERVICE_A } from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch } from "../store/__fixtures__/wiki-search.js";
 
 function tool(name: string) {
@@ -23,10 +23,10 @@ function tool(name: string) {
 }
 
 describe("MCP tool registry", () => {
-  it("registers the two cross-project tools required by the design", () => {
+  it("registers the two cross-repository tools required by the design", () => {
     const names = MCP_TOOLS.map((t) => t.name);
-    expect(names).toContain("project_collection_list_projects");
-    expect(names).toContain("project_collection_wiki_search");
+    expect(names).toContain("workspace_list_repositories");
+    expect(names).toContain("workspace_wiki_search");
   });
 
   it("keeps every tool name unique", () => {
@@ -40,22 +40,25 @@ describe("MCP tool registry", () => {
     }
   });
 
-  it("points the cross-project tools at the right endpoints", () => {
-    expect(tool("project_collection_list_projects").endpoint).toBe("/project-collection/project/list");
-    expect(tool("project_collection_wiki_search").endpoint).toBe("/project-collection/wiki/search");
+  it("points the cross-repository tools at the right endpoints", () => {
+    expect(tool("workspace_list_repositories").endpoint).toBe("/workspace/repository/list");
+    expect(tool("workspace_wiki_search").endpoint).toBe("/workspace/wiki/search");
   });
 
-  it("declares the required inputs for the cross-project tools", () => {
-    const list = tool("project_collection_list_projects");
-    expect(list.inputSchema.required).toEqual(["collection_id"]);
+  it("declares the required inputs for the cross-repository tools", () => {
+    const list = tool("workspace_list_repositories");
+    expect(list.inputSchema.required).toEqual(["workspace_id"]);
 
-    const search = tool("project_collection_wiki_search");
-    expect(search.inputSchema.required).toEqual(["collection_id", "query"]);
+    const search = tool("workspace_wiki_search");
+    expect(search.inputSchema.required).toEqual(["workspace_id", "query"]);
     expect(Object.keys(search.inputSchema.properties).sort()).toEqual(
-      ["collection_id", "limit", "per_wiki_limit", "project_ids", "query"],
+      ["workspace_id", "limit", "repository_ids", "query"].sort(),
     );
-    // `concurrency` is a server-side safety knob, deliberately not offered to agents.
-    expect(search.inputSchema.properties).not.toHaveProperty("concurrency");
+    // Retrieval infrastructure knobs are server config, deliberately not offered to
+    // agents: they would let a caller silently reshape ranking between calls.
+    for (const internal of ["concurrency", "per_wiki_limit", "repository_limit", "retrieval_mode"]) {
+      expect(search.inputSchema.properties).not.toHaveProperty(internal);
+    }
   });
 
   it("leaves the existing single-asset tools untouched", () => {
@@ -83,11 +86,11 @@ describe("MCP endpoints resolve against the real routes", () => {
     const app = new Hono();
     const api = new Hono();
     api.route(
-      "/project-collection",
-      createProjectCollectionRoutes({
-        collectionService: h.service,
-        collectionSearchService: new ProjectCollectionSearchService({
-          collectionService: h.service,
+      "/workspace",
+      createWorkspaceRoutes({
+        workspaceService: h.service,
+        workspaceRetriever: new WorkspaceRetriever({
+          workspaceService: h.service,
           assetStore: h.assetStore,
           searchWiki: makeFakeWikiSearch({ hits }),
         }),
@@ -103,14 +106,14 @@ describe("MCP endpoints resolve against the real routes", () => {
       });
 
     // Exactly the payload the MCP tool declares it will send.
-    const listRes = await call(tool("project_collection_list_projects").endpoint, {
-      collection_id: fixture.collectionId,
+    const listRes = await call(tool("workspace_list_repositories").endpoint, {
+      workspace_id: fixture.workspaceId,
     });
     expect(listRes.status).toBe(200);
     expect((await listRes.json() as any).data.total).toBe(10);
 
-    const searchRes = await call(tool("project_collection_wiki_search").endpoint, {
-      collection_id: fixture.collectionId,
+    const searchRes = await call(tool("workspace_wiki_search").endpoint, {
+      workspace_id: fixture.workspaceId,
       query: "chunking",
     });
     expect(searchRes.status).toBe(200);

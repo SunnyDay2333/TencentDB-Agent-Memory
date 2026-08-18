@@ -154,12 +154,12 @@ export function migrate(_db: Db, raw: Database.Database): void {
       updated_at     TEXT NOT NULL
     );
 
-    -- ── Composite knowledge assets (cross-project design §7.1) ──
+    -- ── Composite knowledge assets: Team → Workspace → Repository → Wiki/CodeGraph ──
     -- Added after the asset tables above; on an existing DB these four just get
     -- created, nothing else is touched (idempotent for old databases).
 
-    CREATE TABLE IF NOT EXISTS knowledge_project_collection (
-      collection_id  TEXT PRIMARY KEY,
+    CREATE TABLE IF NOT EXISTS knowledge_workspace (
+      workspace_id   TEXT PRIMARY KEY,
       service_id     TEXT NOT NULL,
       team_id        TEXT NOT NULL,
       name           TEXT NOT NULL,
@@ -172,21 +172,22 @@ export function migrate(_db: Db, raw: Database.Database): void {
       deleted_at     TEXT
     );
 
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_kpc_team_name
-      ON knowledge_project_collection(service_id, team_id, name)
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_kws_team_name
+      ON knowledge_workspace(service_id, team_id, name)
       WHERE deleted_at IS NULL;
 
-    CREATE INDEX IF NOT EXISTS idx_kpc_team
-      ON knowledge_project_collection(service_id, team_id);
+    CREATE INDEX IF NOT EXISTS idx_kws_team
+      ON knowledge_workspace(service_id, team_id);
 
-    CREATE TABLE IF NOT EXISTS knowledge_project (
-      project_id           TEXT PRIMARY KEY,
+    CREATE TABLE IF NOT EXISTS knowledge_repository (
+      repository_id        TEXT PRIMARY KEY,
       service_id           TEXT NOT NULL,
       team_id              TEXT NOT NULL,
       name                 TEXT NOT NULL,
       description          TEXT,
       repository_urls_json TEXT,
       tags_json            TEXT,
+      default_branch       TEXT,
       owner_user_id        TEXT,
       visibility           TEXT NOT NULL DEFAULT 'team',
       created_at           TEXT NOT NULL,
@@ -194,34 +195,34 @@ export function migrate(_db: Db, raw: Database.Database): void {
       deleted_at           TEXT
     );
 
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_kproj_team_name
-      ON knowledge_project(service_id, team_id, name)
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_krepo_team_name
+      ON knowledge_repository(service_id, team_id, name)
       WHERE deleted_at IS NULL;
 
-    CREATE INDEX IF NOT EXISTS idx_kproj_team
-      ON knowledge_project(service_id, team_id);
+    CREATE INDEX IF NOT EXISTS idx_krepo_team
+      ON knowledge_repository(service_id, team_id);
 
-    CREATE TABLE IF NOT EXISTS knowledge_collection_project (
-      collection_id TEXT NOT NULL,
-      project_id    TEXT NOT NULL,
+    CREATE TABLE IF NOT EXISTS knowledge_workspace_repository (
+      workspace_id  TEXT NOT NULL,
+      repository_id TEXT NOT NULL,
       position      INTEGER NOT NULL DEFAULT 0,
       created_at    TEXT NOT NULL,
-      PRIMARY KEY (collection_id, project_id)
+      PRIMARY KEY (workspace_id, repository_id)
     );
 
-    CREATE INDEX IF NOT EXISTS idx_kcp_project
-      ON knowledge_collection_project(project_id);
+    CREATE INDEX IF NOT EXISTS idx_kwsr_repository
+      ON knowledge_workspace_repository(repository_id);
 
-    CREATE TABLE IF NOT EXISTS knowledge_project_asset (
-      project_id TEXT NOT NULL,
-      asset_type TEXT NOT NULL,
-      asset_id   TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, asset_type, asset_id)
+    CREATE TABLE IF NOT EXISTS knowledge_repository_asset (
+      repository_id TEXT NOT NULL,
+      asset_type    TEXT NOT NULL,
+      asset_id      TEXT NOT NULL,
+      created_at    TEXT NOT NULL,
+      PRIMARY KEY (repository_id, asset_type, asset_id)
     );
 
-    CREATE INDEX IF NOT EXISTS idx_kpa_asset
-      ON knowledge_project_asset(asset_type, asset_id);
+    CREATE INDEX IF NOT EXISTS idx_kra_asset
+      ON knowledge_repository_asset(asset_type, asset_id);
   `);
 
   // Column migrations — SQLite ALTER TABLE ADD COLUMN is not idempotent,
@@ -233,9 +234,144 @@ export function migrate(_db: Db, raw: Database.Database): void {
   // service_id on audit tables is nullable → safe to add to existing dev DBs.
   addColumnIfMissing(raw, "knowledge_wiki_audit", "service_id", "TEXT");
   addColumnIfMissing(raw, "knowledge_code_graph_audit", "service_id", "TEXT");
-  // Databases created by the first cross-project release predate service_url on
-  // collections; nullable ADD COLUMN upgrades them without touching existing rows.
-  addColumnIfMissing(raw, "knowledge_project_collection", "service_url", "TEXT");
+  // Databases created by an earlier build predate these columns; a nullable
+  // ADD COLUMN upgrades them without touching existing rows.
+  addColumnIfMissing(raw, "knowledge_workspace", "service_url", "TEXT");
+  addColumnIfMissing(raw, "knowledge_repository", "default_branch", "TEXT");
+
+  migrateProjectCollectionToWorkspace(raw);
+}
+
+/**
+ * One-way data migration: the ProjectCollection prototype becomes the Workspace model.
+ *
+ *   knowledge_project_collection (`pc-…`)   → knowledge_workspace  (`ws-…`)
+ *   knowledge_project            (`proj-…`) → knowledge_repository (`repo-…`)
+ *   knowledge_collection_project           → knowledge_workspace_repository
+ *   knowledge_project_asset                → knowledge_repository_asset
+ *
+ * Ids keep their 8-char random suffix (`pc-4a7b2c31` → `ws-4a7b2c31`), so every
+ * Workspace↔Repository and Repository↔Asset relation survives the rewrite without a
+ * side lookup table. An id that does not carry the legacy prefix is copied verbatim.
+ *
+ * Idempotent by construction: each legacy table is dropped once its rows have been
+ * copied, so a second run finds nothing left to do. The whole thing runs in ONE
+ * transaction — a failure anywhere leaves every legacy table intact and untouched
+ * rather than half-migrated.
+ *
+ * `INSERT OR IGNORE` covers a database that was already partly migrated, and the
+ * partial unique index on (service_id, team_id, name): a legacy row whose name is
+ * already taken by a hand-created Workspace is skipped rather than aborting the
+ * migration. Per-table copied-row counts are returned so the caller can log them.
+ *
+ * Fields that do not map one-to-one: `knowledge_repository.default_branch` is new and
+ * is left NULL for migrated rows (the prototype never captured a branch), and the
+ * repository profile index is NOT built here — profiles are (re)generated lazily by
+ * `RepositoryProfileService`, which is the only writer of that table.
+ */
+export interface WorkspaceRenameMigrationReport {
+  ran: boolean;
+  workspaces: number;
+  repositories: number;
+  workspaceRepositories: number;
+  repositoryAssets: number;
+}
+
+export function migrateProjectCollectionToWorkspace(
+  raw: Database.Database,
+): WorkspaceRenameMigrationReport {
+  const report: WorkspaceRenameMigrationReport = {
+    ran: false,
+    workspaces: 0,
+    repositories: 0,
+    workspaceRepositories: 0,
+    repositoryAssets: 0,
+  };
+
+  const legacy = LEGACY_WORKSPACE_TABLES.filter((t) => tableExists(raw, t));
+  if (legacy.length === 0) return report;
+
+  // The very first prototype build had no service_url; add it before the SELECT so
+  // the column list below is valid on every vintage of the legacy schema.
+  if (tableExists(raw, "knowledge_project_collection")) {
+    addColumnIfMissing(raw, "knowledge_project_collection", "service_url", "TEXT");
+  }
+
+  // Legacy `pc-` is 3 chars → substr from 4; legacy `proj-` is 5 chars → substr from 6.
+  const wsId = (col: string) =>
+    `CASE WHEN ${col} LIKE 'pc-%' THEN 'ws-' || substr(${col}, 4) ELSE ${col} END`;
+  const repoId = (col: string) =>
+    `CASE WHEN ${col} LIKE 'proj-%' THEN 'repo-' || substr(${col}, 6) ELSE ${col} END`;
+
+  raw.transaction(() => {
+    if (tableExists(raw, "knowledge_project_collection")) {
+      report.workspaces = raw
+        .prepare(
+          `INSERT OR IGNORE INTO knowledge_workspace
+             (workspace_id, service_id, team_id, name, description, owner_user_id,
+              visibility, service_url, created_at, updated_at, deleted_at)
+           SELECT ${wsId("collection_id")}, service_id, team_id, name, description,
+                  owner_user_id, visibility, service_url, created_at, updated_at, deleted_at
+           FROM knowledge_project_collection`,
+        )
+        .run().changes;
+    }
+    if (tableExists(raw, "knowledge_project")) {
+      report.repositories = raw
+        .prepare(
+          `INSERT OR IGNORE INTO knowledge_repository
+             (repository_id, service_id, team_id, name, description, repository_urls_json,
+              tags_json, default_branch, owner_user_id, visibility, created_at, updated_at, deleted_at)
+           SELECT ${repoId("project_id")}, service_id, team_id, name, description,
+                  repository_urls_json, tags_json, NULL, owner_user_id, visibility,
+                  created_at, updated_at, deleted_at
+           FROM knowledge_project`,
+        )
+        .run().changes;
+    }
+    if (tableExists(raw, "knowledge_collection_project")) {
+      report.workspaceRepositories = raw
+        .prepare(
+          `INSERT OR IGNORE INTO knowledge_workspace_repository
+             (workspace_id, repository_id, position, created_at)
+           SELECT ${wsId("collection_id")}, ${repoId("project_id")}, position, created_at
+           FROM knowledge_collection_project`,
+        )
+        .run().changes;
+    }
+    if (tableExists(raw, "knowledge_project_asset")) {
+      report.repositoryAssets = raw
+        .prepare(
+          `INSERT OR IGNORE INTO knowledge_repository_asset
+             (repository_id, asset_type, asset_id, created_at)
+           SELECT ${repoId("project_id")}, asset_type, asset_id, created_at
+           FROM knowledge_project_asset`,
+        )
+        .run().changes;
+    }
+    // Dropping is what makes the migration idempotent. Order does not matter: the
+    // legacy tables carry no foreign keys.
+    for (const table of legacy) raw.exec(`DROP TABLE ${table};`);
+  })();
+
+  report.ran = true;
+  return report;
+}
+
+/** Legacy prototype tables, listed in the order they are read above. */
+const LEGACY_WORKSPACE_TABLES = [
+  "knowledge_project_collection",
+  "knowledge_project",
+  "knowledge_collection_project",
+  "knowledge_project_asset",
+] as const;
+
+/** True when `name` is a table in this database. */
+function tableExists(raw: Database.Database, name: string): boolean {
+  const row = raw
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(name);
+  return row !== undefined;
 }
 
 /** Add a column to a table if it doesn't already exist. SQLite-safe. */

@@ -961,6 +961,19 @@ export class VectorStore implements IMemoryStore {
     `);
     // 在线迁移：老库补 agent_id 列（预留 binding 维度，绑定权威在 meta_assets）
     try { this.db.exec("ALTER TABLE entity_knowledge ADD COLUMN agent_id TEXT NOT NULL DEFAULT ''"); } catch { /* exists */ }
+    // 在线迁移：ProjectCollection 原型 → Workspace。type 与 knowledge_id 一起改，
+    // knowledge_id 的改写规则与 Knowledge Service / meta_assets 侧完全一致
+    // （`pc-<suffix>` → `ws-<suffix>`），三方 ID 才能继续对得上。
+    // WHERE 只匹配旧值 → 幂等，重复启动不会命中任何行。
+    this.db.exec(`
+      UPDATE entity_knowledge
+         SET type = 'workspace',
+             knowledge_id = CASE
+               WHEN knowledge_id LIKE 'pc-%' THEN 'ws-' || substr(knowledge_id, 4)
+               ELSE knowledge_id
+             END
+       WHERE type = 'project-collection'
+    `);
     try { this.db.exec("ALTER TABLE entity_teams ADD COLUMN user_ids_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* exists */ }
     try { this.db.exec("ALTER TABLE entity_teams ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* exists */ }
     try { this.db.exec("ALTER TABLE entity_tasks ADD COLUMN user_ids_json TEXT NOT NULL DEFAULT '[]'"); } catch { /* exists */ }

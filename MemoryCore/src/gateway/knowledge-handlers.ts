@@ -41,7 +41,7 @@ type EntityStore = {
   getKnowledge?(knowledgeId: string): KnowledgeEntity | null | Promise<KnowledgeEntity | null>;
   updateKnowledge?(knowledgeId: string, patch: Partial<Pick<KnowledgeEntity, "name" | "summary" | "service_url" | "repo_url" | "branch">>): KnowledgeEntity | null | Promise<KnowledgeEntity | null>;
   deleteKnowledge?(knowledgeIds: string[], teamId?: string): BatchDeleteResult | Promise<BatchDeleteResult>;
-  listKnowledge?(input: { team_id: string; type?: "wiki" | "code-graph" | "project-collection"; knowledge_ids?: string[]; limit?: number; offset?: number }): KnowledgeListResult | Promise<KnowledgeListResult>;
+  listKnowledge?(input: { team_id: string; type?: "wiki" | "code-graph" | "workspace"; knowledge_ids?: string[]; limit?: number; offset?: number }): KnowledgeListResult | Promise<KnowledgeListResult>;
 };
 
 function getEntityStore(deps: unknown): EntityStore | undefined {

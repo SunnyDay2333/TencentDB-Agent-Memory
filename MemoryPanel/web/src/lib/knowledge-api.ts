@@ -235,7 +235,7 @@ async function listTeamAssets(path: string, teamId: string): Promise<KnowledgeAs
 
 export interface KnowledgeFixedItem {
   knowledge_id: string;
-  asset_type: 'llm_wiki' | 'code_graph' | 'project_collection';
+  asset_type: 'llm_wiki' | 'code_graph' | 'workspace';
   name: string;
   description?: string | null;
   status: string;
@@ -287,12 +287,12 @@ export function wikiProgressPercent(status: WikiDetail['status'], internalStatus
 }
 
 
-// ========================= Project Collection（项目知识集） =========================
+// ========================= Repository Workspace（知识工作区） =========================
 
 export type AssetVisibility = 'private' | 'team' | 'restricted' | 'agent' | 'task';
 
-export interface ProjectCollectionDetail {
-  collection_id: string;
+export interface WorkspaceDetail {
+  workspace_id: string;
   team_id: string;
   name: string;
   description: string | null;
@@ -301,19 +301,19 @@ export interface ProjectCollectionDetail {
   visibility: AssetVisibility;
   service_url: string | null;
   status: 'ready';
-  type: 'project-collection';
+  type: 'workspace';
   created_at: string;
   updated_at: string;
   /** 团队资产列表补充字段（team-assets join KS 时给出）。 */
-  project_count?: number;
+  repository_count?: number;
   wiki_binding_count?: number;
   unique_wiki_count?: number;
   meta_status?: string;
   ks_missing?: boolean;
 }
 
-export interface KnowledgeProjectDetail {
-  project_id: string;
+export interface WorkspaceRepositoryDetail {
+  repository_id: string;
   team_id: string;
   name: string;
   description: string | null;
@@ -325,28 +325,28 @@ export interface KnowledgeProjectDetail {
   updated_at: string;
 }
 
-export interface ProjectAssetBinding {
+export interface RepositoryAssetBinding {
   asset_type: 'wiki' | 'code_graph';
   asset_id: string;
   created_at: string;
 }
 
-export interface KnowledgeProjectWithBindings extends KnowledgeProjectDetail {
-  assets: ProjectAssetBinding[];
-  collection_ids: string[];
+export interface WorkspaceRepositoryWithBindings extends WorkspaceRepositoryDetail {
+  assets: RepositoryAssetBinding[];
+  workspace_ids: string[];
 }
 
-export interface ProjectCollectionWithProjects extends ProjectCollectionDetail {
-  project_count: number;
+export interface WorkspaceWithRepositories extends WorkspaceDetail {
+  repository_count: number;
   wiki_binding_count: number;
   unique_wiki_count: number;
-  projects: KnowledgeProjectDetail[];
+  repositories: WorkspaceRepositoryDetail[];
 }
 
 /** 一条可追溯证据。`raw_score` 仅供诊断，跨 Wiki 排序只能用 `fusion_score`。 */
 export interface KnowledgeEvidence {
-  project_id: string;
-  project_name: string;
+  repository_id: string;
+  repository_name: string;
   source_type: 'wiki' | 'code';
   asset_id: string;
   title: string;
@@ -359,25 +359,25 @@ export interface KnowledgeEvidence {
 }
 
 export interface CrossWikiSearchResult {
-  collection: { collection_id: string; name: string };
+  workspace: { workspace_id: string; name: string };
   query: string;
   results: KnowledgeEvidence[];
   groups: Array<{
-    project_id: string;
-    project_name: string;
+    repository_id: string;
+    repository_name: string;
     result_count: number;
     result_indexes: number[];
   }>;
   failures: Array<{
-    project_id: string;
-    project_name: string;
+    repository_id: string;
+    repository_name: string;
     asset_id: string;
     reason: 'not_found' | 'not_ready' | 'error';
     message?: string;
     status?: string;
   }>;
   stats: {
-    project_count: number;
+    repository_count: number;
     wiki_binding_count: number;
     unique_wiki_count: number;
     wiki_count: number;
@@ -587,14 +587,14 @@ export const knowledgeApi = {
     },
   },
 
-  // ---- Project Collection（项目知识集） ----
+  // ---- Repository Workspace（知识工作区） ----
 
-  projectCollection: {
+  workspace: {
     /** 团队集合池（meta list-accessible join KS）。 */
-    teamAssets: async (teamId: string): Promise<ProjectCollectionDetail[]> => {
-      const items = await listTeamAssets('/project-collection/team-assets', teamId);
+    teamAssets: async (teamId: string): Promise<WorkspaceDetail[]> => {
+      const items = await listTeamAssets('/workspace/team-assets', teamId);
       return items.map((it: any) => ({
-        collection_id: it.knowledge_id,
+        workspace_id: it.knowledge_id,
         team_id: it.team_id ?? teamId,
         name: it.name,
         description: it.description ?? null,
@@ -603,10 +603,10 @@ export const knowledgeApi = {
         visibility: (it.visibility ?? 'team') as AssetVisibility,
         service_url: it.service_url ?? null,
         status: 'ready' as const,
-        type: 'project-collection' as const,
+        type: 'workspace' as const,
         created_at: it.created_at ?? '',
         updated_at: it.updated_at ?? '',
-        project_count: it.project_count,
+        repository_count: it.repository_count,
         wiki_binding_count: it.wiki_binding_count,
         unique_wiki_count: it.unique_wiki_count,
         meta_status: it.meta_status,
@@ -617,45 +617,45 @@ export const knowledgeApi = {
     create: (
       teamId: string,
       input: { name: string; description?: string | null; visibility?: AssetVisibility },
-    ): Promise<ProjectCollectionDetail> =>
-      panelPost('/project-collection/create', { team_id: teamId, ...input }),
+    ): Promise<WorkspaceDetail> =>
+      panelPost('/workspace/create', { team_id: teamId, ...input }),
 
-    get: (collectionId: string): Promise<ProjectCollectionWithProjects> =>
-      panelPost('/project-collection/get', { collection_id: collectionId }),
+    get: (workspaceId: string): Promise<WorkspaceWithRepositories> =>
+      panelPost('/workspace/get', { workspace_id: workspaceId }),
 
     update: (
-      collectionId: string,
+      workspaceId: string,
       patch: { name?: string; description?: string | null; visibility?: AssetVisibility },
-    ): Promise<ProjectCollectionDetail> =>
-      panelPost('/project-collection/update', { collection_id: collectionId, ...patch }),
+    ): Promise<WorkspaceDetail> =>
+      panelPost('/workspace/update', { workspace_id: workspaceId, ...patch }),
 
-    delete: (collectionId: string): Promise<{ collection_id: string; deleted: boolean }> =>
-      panelPost('/project-collection/delete', { collection_id: collectionId }),
+    delete: (workspaceId: string): Promise<{ workspace_id: string; deleted: boolean }> =>
+      panelPost('/workspace/delete', { workspace_id: workspaceId }),
 
     /** 跨项目 Wiki 检索。concurrency 是服务端安全阈值，前端不暴露。 */
     search: (
-      collectionId: string,
-      input: { query: string; project_ids?: string[]; limit?: number; per_wiki_limit?: number },
+      workspaceId: string,
+      input: { query: string; repository_ids?: string[]; limit?: number; per_wiki_limit?: number },
     ): Promise<CrossWikiSearchResult> =>
-      panelPost('/project-collection/wiki/search', { collection_id: collectionId, ...input }),
+      panelPost('/workspace/wiki/search', { workspace_id: workspaceId, ...input }),
 
-    // ---- Project ----
+    // ---- Repository ----
 
-    projectList: async (params: { collectionId?: string; teamId?: string }): Promise<KnowledgeProjectDetail[]> => {
-      const body = params.collectionId
-        ? { collection_id: params.collectionId }
+    repositoryList: async (params: { workspaceId?: string; teamId?: string }): Promise<WorkspaceRepositoryDetail[]> => {
+      const body = params.workspaceId
+        ? { workspace_id: params.workspaceId }
         : { team_id: params.teamId, limit: 500 };
-      const d = await panelPost<{ items: KnowledgeProjectDetail[]; total: number }>(
-        '/project-collection/project/list',
+      const d = await panelPost<{ items: WorkspaceRepositoryDetail[]; total: number }>(
+        '/workspace/repository/list',
         body,
       );
       return d.items ?? [];
     },
 
-    projectGet: (projectId: string): Promise<KnowledgeProjectWithBindings> =>
-      panelPost('/project-collection/project/get', { project_id: projectId }),
+    repositoryGet: (repositoryId: string): Promise<WorkspaceRepositoryWithBindings> =>
+      panelPost('/workspace/repository/get', { repository_id: repositoryId }),
 
-    projectCreate: (
+    repositoryCreate: (
       teamId: string,
       input: {
         name: string;
@@ -664,12 +664,12 @@ export const knowledgeApi = {
         tags?: string[];
         visibility?: AssetVisibility;
       },
-    ): Promise<KnowledgeProjectDetail> =>
-      panelPost('/project-collection/project/create', { team_id: teamId, ...input }),
+    ): Promise<WorkspaceRepositoryDetail> =>
+      panelPost('/workspace/repository/create', { team_id: teamId, ...input }),
 
-    projectUpdate: (
+    repositoryUpdate: (
       teamId: string,
-      projectId: string,
+      repositoryId: string,
       patch: {
         name?: string;
         description?: string | null;
@@ -677,55 +677,55 @@ export const knowledgeApi = {
         tags?: string[];
         visibility?: AssetVisibility;
       },
-    ): Promise<KnowledgeProjectDetail> =>
-      panelPost('/project-collection/project/update', { team_id: teamId, project_id: projectId, ...patch }),
+    ): Promise<WorkspaceRepositoryDetail> =>
+      panelPost('/workspace/repository/update', { team_id: teamId, repository_id: repositoryId, ...patch }),
 
-    projectDelete: (teamId: string, projectId: string): Promise<void> =>
-      panelPost('/project-collection/project/delete', { team_id: teamId, project_id: projectId }),
+    repositoryDelete: (teamId: string, repositoryId: string): Promise<void> =>
+      panelPost('/workspace/repository/delete', { team_id: teamId, repository_id: repositoryId }),
 
     // ---- 绑定 ----
 
-    bindProject: (teamId: string, collectionId: string, projectId: string): Promise<void> =>
-      panelPost('/project-collection/project/bind', {
+    bindRepository: (teamId: string, workspaceId: string, repositoryId: string): Promise<void> =>
+      panelPost('/workspace/repository/bind', {
         team_id: teamId,
-        collection_id: collectionId,
-        project_id: projectId,
+        workspace_id: workspaceId,
+        repository_id: repositoryId,
       }),
 
-    unbindProject: (teamId: string, collectionId: string, projectId: string): Promise<void> =>
-      panelPost('/project-collection/project/unbind', {
+    unbindRepository: (teamId: string, workspaceId: string, repositoryId: string): Promise<void> =>
+      panelPost('/workspace/repository/unbind', {
         team_id: teamId,
-        collection_id: collectionId,
-        project_id: projectId,
+        workspace_id: workspaceId,
+        repository_id: repositoryId,
       }),
 
-    bindWiki: (teamId: string, projectId: string, wikiId: string): Promise<void> =>
-      panelPost('/project-collection/asset/bind', {
+    bindWiki: (teamId: string, repositoryId: string, wikiId: string): Promise<void> =>
+      panelPost('/workspace/asset/bind', {
         team_id: teamId,
-        project_id: projectId,
+        repository_id: repositoryId,
         asset_id: wikiId,
         asset_type: 'wiki',
       }),
 
-    unbindWiki: (teamId: string, projectId: string, wikiId: string): Promise<void> =>
-      panelPost('/project-collection/asset/unbind', {
+    unbindWiki: (teamId: string, repositoryId: string, wikiId: string): Promise<void> =>
+      panelPost('/workspace/asset/unbind', {
         team_id: teamId,
-        project_id: projectId,
+        repository_id: repositoryId,
         asset_id: wikiId,
         asset_type: 'wiki',
       }),
 
     // ---- Agent 分配（复用通用 knowledge allocate/unbind）----
 
-    allocate: (teamId: string, collectionId: string, agentId: string): Promise<void> =>
-      allocateKnowledge(teamId, collectionId, agentId),
+    allocate: (teamId: string, workspaceId: string, agentId: string): Promise<void> =>
+      allocateKnowledge(teamId, workspaceId, agentId),
 
-    unbindAgent: (collectionId: string, agentId: string): Promise<void> =>
-      unbindKnowledge(collectionId, agentId),
+    unbindAgent: (workspaceId: string, agentId: string): Promise<void> =>
+      unbindKnowledge(workspaceId, agentId),
 
     agentFixed: async (agentId: string): Promise<KnowledgeFixedItem[]> => {
       const items = await listAgentFixedKnowledge(agentId);
-      return items.filter((it) => it.asset_type === 'project_collection');
+      return items.filter((it) => it.asset_type === 'workspace');
     },
   },
 

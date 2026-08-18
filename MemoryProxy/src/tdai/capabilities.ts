@@ -5,7 +5,7 @@ export const DEFAULT_ASSET_CAPABILITIES: AssetCapabilityFlags = {
   llm_wiki: true,
   code_graph: true,
   chat_memory: true,
-  project_collection: true,
+  workspace: true,
 };
 
 interface FetchAssetCapabilitiesInput {
@@ -38,7 +38,7 @@ const PARAM_TO_CAPABILITY: Record<string, keyof AssetCapabilityFlags> = {
   "llm_wiki.enabled": "llm_wiki",
   "code_graph.enabled": "code_graph",
   "chat_memory.enabled": "chat_memory",
-  "project_collection.enabled": "project_collection",
+  "workspace.enabled": "workspace",
 };
 
 function parseEnabled(value: string | undefined): boolean {

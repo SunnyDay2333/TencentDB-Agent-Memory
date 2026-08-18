@@ -1,0 +1,597 @@
+/**
+ * Repository Workspace Routes — composite knowledge asset management (design §7.4).
+ *
+ * Workspace (5): create / get / list / update / delete
+ * Repository    (5): repository/create / get / list / update / delete
+ * Bindings   (4): repository/bind / repository/unbind / asset/bind / asset/unbind
+ * Query      (1): wiki/search — one call across every wiki in the workspace
+ *
+ * All POST, unified ApiResponseEnvelope, mounted under `/v3/workspace`
+ * (the `/v3` prefix is applied once at server.ts, routes stay prefix-free).
+ *
+ * Multi-tenancy: `x-tdai-service-id` is REQUIRED on every endpoint. Endpoints that
+ * create or bind team resources also require `team_id` in the body, which is then
+ * checked against the stored rows — a request can never bind resources of a team it
+ * did not name. Cross-tenant / cross-team targets return 404 with a generic message so
+ * a caller cannot probe whether a foreign resource exists.
+ *
+ * Routes stay thin: parsing + status mapping only, every rule lives in the service.
+ */
+
+import { Hono } from "hono";
+
+import type { WorkspaceService, WorkspaceRetriever } from "../store/index.js";
+import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
+import {
+  ASSET_VISIBILITIES,
+  isAssetVisibility,
+  isWorkspaceId,
+  isWorkspaceRepositoryId,
+  isWikiId,
+  isCodeGraphId,
+} from "../store/index.js";
+import {
+  extractIdFields,
+  isValidIdSegment,
+  wrapOk,
+  wrapError,
+  toWorkspaceDetail,
+  toWorkspaceRepositoryDetail,
+} from "../api-helpers.js";
+
+export interface WorkspaceRouteDeps {
+  workspaceService: WorkspaceService;
+  /** Optional so management routes can be mounted without the query engine in tests. */
+  workspaceRetriever?: WorkspaceRetriever;
+  /**
+   * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
+   * Persisted as the Workspace's `service_url` on create so the control plane can
+   * register it as a knowledge asset the Agent can self-discover.
+   */
+  publicBaseUrl?: string;
+}
+
+const QUERY_MAX = 2000;
+const REPOSITORY_IDS_MAX = 200;
+
+/**
+ * ID validation is namespace-aware, not just "safe path segment".
+ *
+ * A wrong prefix is a caller mistake → 400 with a message naming the expected shape.
+ * A well-formed id that belongs to another tenant/team still returns 404 with a
+ * generic body, so existence can never be probed (design §7.4).
+ */
+function badPrefix(field: string, expected: string): Response {
+  return Response.json(wrapError(400, `${field} must be a valid ${expected} id`), { status: 400 });
+}
+
+/** Parse an optional visibility field. `undefined` = absent, `"invalid"` = rejected. */
+function readVisibility(value: unknown): AssetVisibility | undefined | "invalid" {
+  if (value === undefined || value === null || value === "") return undefined;
+  return isAssetVisibility(value) ? value : "invalid";
+}
+
+const VISIBILITY_ERROR = `visibility must be one of: ${ASSET_VISIBILITIES.join(", ")}`;
+
+const NAME_MAX = 200;
+const DESCRIPTION_MAX = 2000;
+const LIST_LIMIT_MAX = 500;
+const LIST_LIMIT_DEFAULT = 100;
+const TAGS_MAX = 50;
+const REPO_URLS_MAX = 50;
+
+/** Read a required non-empty string body field. */
+function readName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > NAME_MAX) return null;
+  return trimmed;
+}
+
+/** Read an optional nullable description; `undefined` = not provided. */
+function readDescription(value: unknown): string | null | undefined | "invalid" {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string") return "invalid";
+  if (value.length > DESCRIPTION_MAX) return "invalid";
+  return value;
+}
+
+/** Read an optional string array; `undefined` = not provided, `"invalid"` = malformed. */
+function readStringArray(value: unknown, max: number): string[] | undefined | "invalid" {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return "invalid";
+  if (value.length > max) return "invalid";
+  if (!value.every((v): v is string => typeof v === "string" && v.length <= NAME_MAX)) {
+    return "invalid";
+  }
+  return value;
+}
+
+function readPageOpts(body: Record<string, unknown>): { limit: number; offset: number } {
+  const rawLimit = typeof body.limit === "number" && Number.isInteger(body.limit) ? body.limit : LIST_LIMIT_DEFAULT;
+  const rawOffset = typeof body.offset === "number" && Number.isInteger(body.offset) ? body.offset : 0;
+  return {
+    limit: Math.min(Math.max(rawLimit, 1), LIST_LIMIT_MAX),
+    offset: Math.max(rawOffset, 0),
+  };
+}
+
+/**
+ * Map a binding outcome to an HTTP response.
+ * Every "you cannot reach this resource" reason collapses to the same 404 body, so a
+ * caller cannot distinguish "does not exist" from "belongs to another team/tenant".
+ */
+function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutcome): Response | null {
+  switch (outcome.kind) {
+    case "ok":
+      return null;
+    case "workspace_not_found":
+    case "repository_not_found":
+    case "asset_not_found":
+    case "team_mismatch":
+      return Response.json(wrapError(404, "resource not found"), { status: 404 });
+    case "unsupported_asset_type":
+      return Response.json(
+        wrapError(
+          400,
+          `asset_type '${outcome.assetType}' is not bindable yet; only 'wiki' is supported in this phase`,
+        ),
+        { status: 400 },
+      );
+  }
+}
+
+export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
+  const app = new Hono();
+  const { workspaceService, workspaceRetriever, publicBaseUrl } = deps;
+
+  // ═══════════════════ Cross-repository wiki search ═══════════════════
+
+  /**
+   * One request → every wiki bound to the workspace's repositories (design §8.1).
+   *
+   * Success is returned even when nothing matched or some wikis were unavailable:
+   * an empty workspace, a workspace with no ready wiki, and a partially failing
+   * workspace all produce a well-formed body with `failures` + `stats.partial`, so a
+   * Harness can tell "no evidence" apart from "could not look".
+   */
+  app.post("/wiki/search", async (c) => {
+    if (!workspaceRetriever) {
+      return c.json(wrapError(503, "cross-repository wiki search is not available"), 503);
+    }
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+    const query = body.query;
+    if (typeof query !== "string" || !query.trim()) return c.json(wrapError(400, "query is required"), 400);
+    if (query.length > QUERY_MAX) return c.json(wrapError(400, `query exceeds ${QUERY_MAX} chars`), 400);
+
+    let repositoryIds: string[] | undefined;
+    if (body.repository_ids !== undefined) {
+      if (!Array.isArray(body.repository_ids)) return c.json(wrapError(400, "repository_ids must be string[]"), 400);
+      if (body.repository_ids.length > REPOSITORY_IDS_MAX) {
+        return c.json(wrapError(400, `repository_ids exceeds max ${REPOSITORY_IDS_MAX}`), 400);
+      }
+      if (!body.repository_ids.every((v): v is string => isWorkspaceRepositoryId(v))) {
+        return c.json(wrapError(400, "repository_ids must all be valid repo- ids"), 400);
+      }
+      repositoryIds = body.repository_ids;
+    }
+
+    // limit / per_wiki_limit / concurrency are clamped server-side; an out-of-range
+    // client value is corrected rather than rejected, but never trusted as-is.
+    const outcome = await workspaceRetriever.search({
+      serviceId,
+      workspaceId,
+      query,
+      repositoryIds,
+      limit: typeof body.limit === "number" ? body.limit : undefined,
+      perWikiLimit: typeof body.per_wiki_limit === "number" ? body.per_wiki_limit : undefined,
+      concurrency: typeof body.concurrency === "number" ? body.concurrency : undefined,
+    });
+
+    if (outcome.kind === "workspace_not_found") {
+      return c.json(wrapError(404, "repository workspace not found"), 404);
+    }
+    if (outcome.kind === "invalid_repository_ids") {
+      return c.json(
+        wrapError(400, `repository_ids not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+        400,
+      );
+    }
+    return c.json(wrapOk(outcome.response));
+  });
+
+  // ═══════════════════ Workspace ═══════════════════
+
+  app.post("/create", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+
+    const name = readName(body.name);
+    if (!name) return c.json(wrapError(400, `name is required (1..${NAME_MAX} chars)`), 400);
+    const description = readDescription(body.description);
+    if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+
+    const { row, existed } = workspaceService.createWorkspace({
+      service_id: ids.service_id,
+      team_id: ids.team_id,
+      name,
+      description: description ?? null,
+      owner_user_id: ids.user_id ?? null,
+      visibility,
+      // Persisted so the Panel can register the Workspace as a knowledge asset and
+      // the Agent can reach `/tools/list` | `/tools/call` without extra config.
+      service_url: publicBaseUrl || null,
+    });
+    return c.json(wrapOk(toWorkspaceDetail(row)), existed ? 200 : 201);
+  });
+
+  app.post("/get", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+
+    const row = workspaceService.getWorkspace(serviceId, workspaceId);
+    if (!row) return c.json(wrapError(404, "repository workspace not found"), 404);
+
+    const repositories = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
+    const wikiBindings = repositories.flatMap(
+      (repository) => workspaceService.listRepositoryAssets(serviceId, repository.repository_id, "wiki") ?? [],
+    );
+    return c.json(
+      wrapOk({
+        ...toWorkspaceDetail(row),
+        repository_count: repositories.length,
+        wiki_binding_count: wikiBindings.length,
+        unique_wiki_count: new Set(wikiBindings.map((binding) => binding.asset_id)).size,
+        repositories: repositories.map(toWorkspaceRepositoryDetail),
+      }),
+    );
+  });
+
+  app.post("/list", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+
+    const { limit, offset } = readPageOpts(body);
+    const items = workspaceService.listWorkspaces(ids.service_id, ids.team_id, { limit, offset });
+    const total = workspaceService.countWorkspaces(ids.service_id, ids.team_id);
+    return c.json(wrapOk({ items: items.map(toWorkspaceDetail), total }));
+  });
+
+  app.post("/update", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+
+    const patch: { name?: string; description?: string | null; visibility?: AssetVisibility } = {};
+    if (body.name !== undefined) {
+      const name = readName(body.name);
+      if (!name) return c.json(wrapError(400, `name must be 1..${NAME_MAX} chars`), 400);
+      patch.name = name;
+    }
+    const description = readDescription(body.description);
+    if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
+    if (description !== undefined) patch.description = description;
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+    if (visibility !== undefined) patch.visibility = visibility;
+    if (Object.keys(patch).length === 0) {
+      return c.json(wrapError(400, "at least one of name/description/visibility must be provided"), 400);
+    }
+
+    let updated;
+    try {
+      updated = workspaceService.updateWorkspace(serviceId, workspaceId, patch);
+    } catch (err) {
+      // Renaming onto an existing name hits the partial unique index.
+      if (/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err))) {
+        return c.json(wrapError(409, "a workspace with this name already exists in the team"), 409);
+      }
+      throw err;
+    }
+    if (!updated) return c.json(wrapError(404, "repository workspace not found"), 404);
+    return c.json(wrapOk(toWorkspaceDetail(updated)));
+  });
+
+  /** Deletes the workspace + its repository bindings. Repositories and wikis survive. */
+  app.post("/delete", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+
+    const ok = workspaceService.deleteWorkspace(serviceId, workspaceId);
+    if (!ok) return c.json(wrapError(404, "repository workspace not found"), 404);
+    return c.json(wrapOk({ workspace_id: workspaceId, deleted: true }));
+  });
+
+  // ═══════════════════ Repository ═══════════════════
+
+  app.post("/repository/create", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+
+    const name = readName(body.name);
+    if (!name) return c.json(wrapError(400, `name is required (1..${NAME_MAX} chars)`), 400);
+    const description = readDescription(body.description);
+    if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
+    const repositoryUrls = readStringArray(body.repository_urls, REPO_URLS_MAX);
+    if (repositoryUrls === "invalid") return c.json(wrapError(400, "repository_urls must be string[]"), 400);
+    const tags = readStringArray(body.tags, TAGS_MAX);
+    if (tags === "invalid") return c.json(wrapError(400, "tags must be string[]"), 400);
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+
+    const { row, existed } = workspaceService.createRepository({
+      service_id: ids.service_id,
+      team_id: ids.team_id,
+      name,
+      description: description ?? null,
+      repository_urls: repositoryUrls ?? [],
+      tags: tags ?? [],
+      owner_user_id: ids.user_id ?? null,
+      visibility,
+    });
+    return c.json(wrapOk(toWorkspaceRepositoryDetail(row)), existed ? 200 : 201);
+  });
+
+  app.post("/repository/get", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    const row = workspaceService.getRepository(serviceId, repositoryId);
+    if (!row) return c.json(wrapError(404, "knowledge repository not found"), 404);
+
+    const assets = workspaceService.listRepositoryAssets(serviceId, repositoryId) ?? [];
+    const workspaces = workspaceService.listRepositoryWorkspaces(serviceId, repositoryId);
+    return c.json(
+      wrapOk({
+        ...toWorkspaceRepositoryDetail(row),
+        assets: assets.map((a) => ({ asset_type: a.asset_type, asset_id: a.asset_id, created_at: a.created_at })),
+        workspace_ids: workspaces.map((col) => col.workspace_id),
+      }),
+    );
+  });
+
+  /**
+   * List repositories either team-wide (`team_id`) or inside one workspace
+   * (`workspace_id`). Both are service-scoped; `workspace_id` wins when both appear
+   * so the Agent-facing tool can list a workspace without knowing the team.
+   */
+  app.post("/repository/list", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+
+    const workspaceId = body.workspace_id;
+    if (workspaceId !== undefined) {
+      if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is invalid"), 400);
+      if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+      const workspace = workspaceService.getWorkspace(serviceId, workspaceId);
+      if (!workspace) return c.json(wrapError(404, "repository workspace not found"), 404);
+      const items = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
+      return c.json(
+        wrapOk({
+          workspace: { workspace_id: workspace.workspace_id, name: workspace.name },
+          items: items.map(toWorkspaceRepositoryDetail),
+          total: items.length,
+        }),
+      );
+    }
+
+    const teamId = body.team_id;
+    if (!isValidIdSegment(teamId)) {
+      return c.json(wrapError(400, "either workspace_id or team_id is required"), 400);
+    }
+    const { limit, offset } = readPageOpts(body);
+    const items = workspaceService.listRepositories(serviceId, teamId, { limit, offset });
+    const total = workspaceService.countRepositories(serviceId, teamId);
+    return c.json(wrapOk({ items: items.map(toWorkspaceRepositoryDetail), total }));
+  });
+
+  app.post("/repository/update", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    const patch: {
+      name?: string;
+      description?: string | null;
+      repository_urls?: string[];
+      tags?: string[];
+      visibility?: AssetVisibility;
+    } = {};
+    if (body.name !== undefined) {
+      const name = readName(body.name);
+      if (!name) return c.json(wrapError(400, `name must be 1..${NAME_MAX} chars`), 400);
+      patch.name = name;
+    }
+    const description = readDescription(body.description);
+    if (description === "invalid") return c.json(wrapError(400, "description must be a string"), 400);
+    if (description !== undefined) patch.description = description;
+    const repositoryUrls = readStringArray(body.repository_urls, REPO_URLS_MAX);
+    if (repositoryUrls === "invalid") return c.json(wrapError(400, "repository_urls must be string[]"), 400);
+    if (repositoryUrls !== undefined) patch.repository_urls = repositoryUrls;
+    const tags = readStringArray(body.tags, TAGS_MAX);
+    if (tags === "invalid") return c.json(wrapError(400, "tags must be string[]"), 400);
+    if (tags !== undefined) patch.tags = tags;
+    const visibility = readVisibility(body.visibility);
+    if (visibility === "invalid") return c.json(wrapError(400, VISIBILITY_ERROR), 400);
+    if (visibility !== undefined) patch.visibility = visibility;
+    if (Object.keys(patch).length === 0) {
+      return c.json(wrapError(400, "at least one updatable field must be provided"), 400);
+    }
+
+    let updated;
+    try {
+      updated = workspaceService.updateRepository(serviceId, repositoryId, patch);
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err))) {
+        return c.json(wrapError(409, "a repository with this name already exists in the team"), 409);
+      }
+      throw err;
+    }
+    if (!updated) return c.json(wrapError(404, "knowledge repository not found"), 404);
+    return c.json(wrapOk(toWorkspaceRepositoryDetail(updated)));
+  });
+
+  /** Deletes the repository + all of its bindings. Bound wikis survive. */
+  app.post("/repository/delete", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    const ok = workspaceService.deleteRepository(serviceId, repositoryId);
+    if (!ok) return c.json(wrapError(404, "knowledge repository not found"), 404);
+    return c.json(wrapOk({ repository_id: repositoryId, deleted: true }));
+  });
+
+  // ═══════════════════ Workspace ↔ Repository binding ═══════════════════
+
+  app.post("/repository/bind", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+    const workspaceId = body.workspace_id;
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+    const position =
+      typeof body.position === "number" && Number.isInteger(body.position) && body.position >= 0
+        ? body.position
+        : undefined;
+
+    const outcome = workspaceService.bindRepository(
+      ids.service_id,
+      workspaceId,
+      repositoryId,
+      ids.team_id,
+      position,
+    );
+    const err = bindOutcomeError(outcome);
+    if (err) return err;
+    return c.json(
+      wrapOk({
+        workspace_id: workspaceId,
+        repository_id: repositoryId,
+        // false → the binding already existed; the call is idempotent either way.
+        created: outcome.kind === "ok" && "created" in outcome ? outcome.created : false,
+      }),
+    );
+  });
+
+  app.post("/repository/unbind", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+    const workspaceId = body.workspace_id;
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    const outcome = workspaceService.unbindRepository(ids.service_id, workspaceId, repositoryId, ids.team_id);
+    const err = bindOutcomeError(outcome);
+    if (err) return err;
+    return c.json(
+      wrapOk({
+        workspace_id: workspaceId,
+        repository_id: repositoryId,
+        removed: outcome.kind === "ok" && "removed" in outcome ? outcome.removed : false,
+      }),
+    );
+  });
+
+  // ═══════════════════ Repository ↔ Asset binding ═══════════════════
+
+  app.post("/asset/bind", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+    const assetId = body.asset_id;
+    if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
+    const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
+    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
+    if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
+
+    const outcome = workspaceService.bindAsset(ids.service_id, repositoryId, assetType, assetId, ids.team_id);
+    const err = bindOutcomeError(outcome);
+    if (err) return err;
+    return c.json(
+      wrapOk({
+        repository_id: repositoryId,
+        asset_type: assetType,
+        asset_id: assetId,
+        created: outcome.kind === "ok" && "created" in outcome ? outcome.created : false,
+      }),
+    );
+  });
+
+  app.post("/asset/unbind", async (c) => {
+    const body = await c.req.json<Record<string, unknown>>();
+    const ids = extractIdFields(c.req.header("x-tdai-service-id"), body);
+    if (!ids) return c.json(wrapError(400, "x-tdai-service-id header and team_id are required"), 400);
+    const repositoryId = body.repository_id;
+    if (!isValidIdSegment(repositoryId)) return c.json(wrapError(400, "repository_id is required"), 400);
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+    const assetId = body.asset_id;
+    if (!isValidIdSegment(assetId)) return c.json(wrapError(400, "asset_id is required"), 400);
+    const assetType = typeof body.asset_type === "string" && body.asset_type ? body.asset_type : "wiki";
+    // Namespace must match the declared type — `wiki-` for wiki, `cg-` for the
+    // reserved code_graph type. A mismatch is a caller error, not a missing resource.
+    if (assetType === "wiki" && !isWikiId(assetId)) return badPrefix("asset_id", "wiki-");
+    if (assetType === "code_graph" && !isCodeGraphId(assetId)) return badPrefix("asset_id", "cg-");
+
+    const outcome = workspaceService.unbindAsset(ids.service_id, repositoryId, assetType, assetId, ids.team_id);
+    const err = bindOutcomeError(outcome);
+    if (err) return err;
+    return c.json(
+      wrapOk({
+        repository_id: repositoryId,
+        asset_type: assetType,
+        asset_id: assetId,
+        removed: outcome.kind === "ok" && "removed" in outcome ? outcome.removed : false,
+      }),
+    );
+  });
+
+  return app;
+}

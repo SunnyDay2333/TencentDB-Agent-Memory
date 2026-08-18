@@ -28,12 +28,12 @@ MemoryKnowledge/
 │   ├── config.ts           # 环境变量
 │   ├── callback.ts         # → Panel status-callback
 │   ├── telemetry.ts        # 可选 Langfuse（未配 KEY 则关闭）
-│   ├── routes/             # wiki / code-graph / project-collection / tools / llm-binding / health
+│   ├── routes/             # wiki / code-graph / workspace / tools / llm-binding / health
 │   ├── engines/
 │   │   ├── wiki/           # ingest-v2、索引、图谱搜索
 │   │   └── code/           # CodeGraph bridge
 │   ├── store/              # SQLite（Drizzle）+ 构建队列 + llm_binding
-│   │                       #   project-collection-{store,service,search}.ts + rrf.ts
+│   │                       #   workspace-{store,service,search}.ts + rrf.ts
 │   ├── source-fetcher/     # Git 拉取
 │   ├── mcp/                # MCP stdio（转发到本机 HTTP API）
 │   ├── db/                 # schema / client
@@ -100,29 +100,29 @@ pnpm build        # tsdown → dist/
 
 ## Project Collection（跨项目 Wiki）
 
-把「十个相关项目的十个 Wiki」组织成一个可一次检索的复合知识资产。产品上叫**项目知识集**，代码里叫 `ProjectCollection`——它不是 Harness 的执行工作区。
+把「十个相关项目的十个 Wiki」组织成一个可一次检索的复合知识资产。产品上叫**项目知识集**，代码里叫 `Workspace`——它不是 Harness 的执行工作区。
 
 ```text
-ProjectCollection (pc-)          一次可统一查询的范围
-└── KnowledgeProject (proj-)     Wiki 等资产的逻辑归属
+Workspace (ws-)          一次可统一查询的范围
+└── KnowledgeRepository (repo-)     Wiki 等资产的逻辑归属
     └── Wiki (wiki-)             复用现有单 Wiki 引擎，索引不合并
 ```
 
 | 概念 | 代码类型 | ID 前缀 | Metadata `asset_type` | Knowledge entity `type` |
 | --- | --- | --- | --- | --- |
-| 项目知识集 | `ProjectCollection` | `pc-` | `project_collection` | `project-collection` |
-| 项目 | `KnowledgeProject` | `proj-` | — | — |
+| 项目知识集 | `Workspace` | `ws-` | `workspace` | `workspace` |
+| 项目 | `KnowledgeRepository` | `repo-` | — | — |
 
 一个 Project 可绑定多个 Wiki，一个 Project 也可加入多个 Collection；删除 Collection/Project **只删绑定关系，不删原 Wiki**。
 
 ### 管理接口（15 个，均为 POST）
 
 ```text
-/v3/project-collection/create | get | list | update | delete
-/v3/project-collection/project/create | get | list | update | delete
-/v3/project-collection/project/bind | unbind        # Collection ↔ Project
-/v3/project-collection/asset/bind   | unbind        # Project ↔ Wiki
-/v3/project-collection/wiki/search                  # 跨项目检索
+/v3/workspace/create | get | list | update | delete
+/v3/workspace/project/create | get | list | update | delete
+/v3/workspace/project/bind | unbind        # Collection ↔ Project
+/v3/workspace/asset/bind   | unbind        # Project ↔ Wiki
+/v3/workspace/wiki/search                  # 跨项目检索
 ```
 
 约定：
@@ -136,17 +136,17 @@ ProjectCollection (pc-)          一次可统一查询的范围
 ### 跨项目搜索
 
 ```bash
-curl -sS -X POST http://127.0.0.1:8421/v3/project-collection/wiki/search \
+curl -sS -X POST http://127.0.0.1:8421/v3/workspace/wiki/search \
   -H 'content-type: application/json' \
   -H 'x-tdai-service-id: <service_id>' \
   -d '{
-        "collection_id": "pc-4a7b2c31",
+        "workspace_id": "ws-4a7b2c31",
         "query": "比较这些项目的文档切分方法",
         "limit": 20
       }'
 ```
 
-可选：`project_ids`（子集，必须属于该 Collection，否则 400）、`per_wiki_limit`、`concurrency`。`limit` / `per_wiki_limit` / `concurrency` 都在服务端 clamp，不信任客户端取值。
+可选：`repository_ids`（子集，必须属于该 Collection，否则 400）、`per_wiki_limit`、`concurrency`。`limit` / `per_wiki_limit` / `concurrency` 都在服务端 clamp，不信任客户端取值。
 
 **排名**：不同 Wiki 的 BM25 分数不可横向比较，因此用 Reciprocal Rank Fusion 融合（固定 `k = 60`，不作为请求参数暴露）。每条证据同时给出：
 
@@ -156,7 +156,7 @@ curl -sS -X POST http://127.0.0.1:8421/v3/project-collection/wiki/search \
 | `local_rank` | 本 Wiki 内的 1-based 排名 |
 | `fusion_score` | 唯一可用于跨 Wiki 全局排序的分数 |
 
-每条证据还带 `project_id` / `project_name` / `asset_id` / `location` / `snippet`，可回读原页面。`snippet` 直接来自检索引擎，不由 LLM 生成——本服务只返回证据，不产出结论。
+每条证据还带 `repository_id` / `repository_name` / `asset_id` / `location` / `snippet`，可回读原页面。`snippet` 直接来自检索引擎，不由 LLM 生成——本服务只返回证据，不产出结论。
 
 **统计字段**（绑定关系是多对多，所以每个计数都写明数的是什么）：
 
@@ -173,21 +173,21 @@ curl -sS -X POST http://127.0.0.1:8421/v3/project-collection/wiki/search \
 
 ### Agent 自发现
 
-Project Collection 是正式知识资产，`/v3/tools/list` 认 `pc-` 前缀：
+Project Collection 是正式知识资产，`/v3/tools/list` 认 `ws-` 前缀：
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8421/v3/tools/list \
   -H 'content-type: application/json' -H 'x-tdai-service-id: <service_id>' \
-  -d '{"knowledge_id":"pc-4a7b2c31"}'
-# → tools: [list_projects, search_wikis]
+  -d '{"knowledge_id":"ws-4a7b2c31"}'
+# → tools: [list_repositories, search_wikis]
 
 curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
   -H 'content-type: application/json' -H 'x-tdai-service-id: <service_id>' \
-  -d '{"knowledge_id":"pc-4a7b2c31","tool_name":"search_wikis","params":{"query":"chunking"}}'
+  -d '{"knowledge_id":"ws-4a7b2c31","tool_name":"search_wikis","params":{"query":"chunking"}}'
 ```
 
 只读白名单之外的工具名（含全部管理动作）一律 403。MCP stdio 侧对应两个工具：
-`project_collection_list_projects`、`project_collection_wiki_search`。
+`workspace_list_repositories`、`workspace_wiki_search`。
 
 跨项目问题应当**一次** `search_wikis`，而不是循环调用十次单 Wiki `wiki_search`。
 

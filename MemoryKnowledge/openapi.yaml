@@ -2,10 +2,10 @@ openapi: 3.0.3
 info:
   title: Knowledge Service API
   description: |
-    Standalone knowledge service for Code-Graph + LLM-Wiki + Project Collection.
+    Standalone knowledge service for Code-Graph + LLM-Wiki + Workspace.
     Provides 28 single-asset endpoints for managing and querying code repositories
-    and wiki knowledge bases, plus 15 Project Collection endpoints for organising
-    several projects and searching all of their wikis in one call.
+    and wiki knowledge bases, plus 15 Workspace endpoints for organising
+    several repositories and searching all of their wikis in one call.
 
     ## Multi-tenancy (001)
 
@@ -24,18 +24,18 @@ info:
     |--------------------|-----------------|----------|------------------|
     | LLM-Wiki           | `wiki_id`       | `wiki-`  | `wiki-9c1f2ba0`  |
     | Code-Graph         | `code_graph_id` | `cg-`    | `cg-7e3d1099`    |
-    | Project Collection | `collection_id` | `pc-`    | `pc-4a7b2c31`    |
-    | Knowledge Project  | `project_id`    | `proj-`  | `proj-51d0e8fa`  |
+    | Workspace | `workspace_id` | `ws-`    | `ws-4a7b2c31`    |
+    | Knowledge Repository  | `repository_id`    | `repo-`  | `repo-51d0e8fa`  |
 
     Every id is `<prefix>` + 8 chars of `[0-9a-z]`. Ids are validated against their
     own namespace: a well-formed id with the WRONG prefix returns **400**, while a
     correctly-shaped id belonging to another tenant/team returns **404** with a
     generic body so existence cannot be probed.
 
-    ## Project Collection (cross-project Wiki)
+    ## Workspace (cross-repository Wiki)
 
-    A `ProjectCollection` (`pc-`) groups several `KnowledgeProject`s (`proj-`), and
-    each project binds one or more wiki assets. `POST /project-collection/wiki/search`
+    A `Workspace` (`ws-`) groups several `KnowledgeRepository`s (`repo-`), and
+    each repository binds one or more wiki assets. `POST /workspace/wiki/search`
     queries every bound wiki through the existing single-wiki engine under bounded
     concurrency and fuses the per-wiki rankings with **Reciprocal Rank Fusion**
     (fixed `k = 60`, not a request parameter).
@@ -47,7 +47,7 @@ info:
     - `local_rank` — 1-based rank inside its own wiki;
     - `fusion_score` — the ONLY field valid for cross-wiki ordering.
 
-    Deleting a Collection or a Project removes binding rows only; the bound
+    Deleting a Workspace or a Repository removes binding rows only; the bound
     `wiki-` assets are never deleted.
 
     ## Response Envelope
@@ -70,10 +70,10 @@ tags:
     description: Wiki knowledge base management and querying.
   - name: Code-Graph
     description: Code repository indexing and structured code queries.
-  - name: Project-Collection
+  - name: Workspace
     description: >-
-      Composite knowledge assets — group projects, bind wiki assets to them, and
-      search every wiki in the collection with one request.
+      Composite knowledge assets — group repositories, bind wiki assets to them, and
+      search every wiki in the workspace with one request.
   - name: Tools
     description: >-
       Agent self-discovery. `tools/list` reports the read-only tools available for a
@@ -747,32 +747,32 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
 
   # ═══════════════════════════════════════════════
-  # Project Collection (15 endpoints)
+  # Workspace (15 endpoints)
   # ═══════════════════════════════════════════════
 
-  /project-collection/create:
+  /workspace/create:
     post:
-      tags: [Project-Collection]
-      summary: Create a project collection
+      tags: [Workspace]
+      summary: Create a repository workspace
       description: |
-        Generates `collection_id` (`pc-` + 8 chars). Idempotent: the same
-        (service_id, team_id, name) returns the existing collection with 200.
+        Generates `workspace_id` (`ws-` + 8 chars). Idempotent: the same
+        (service_id, team_id, name) returns the existing workspace with 200.
         `service_url` is populated from `KNOWLEDGE_PUBLIC_BASE_URL` so the control
-        plane can register the collection as a knowledge asset.
-      operationId: createProjectCollection
+        plane can register the workspace as a knowledge asset.
+      operationId: createWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProjectCollectionCreateRequest'
+              $ref: '#/components/schemas/WorkspaceCreateRequest'
       responses:
         '201':
           description: Created
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectCollectionDetailResponse'
+                $ref: '#/components/schemas/WorkspaceDetailResponse'
         '200':
           description: Already existed (idempotent)
         '400':
@@ -780,22 +780,22 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/get:
+  /workspace/get:
     post:
-      tags: [Project-Collection]
-      summary: Get a collection with its projects
-      operationId: getProjectCollection
+      tags: [Workspace]
+      summary: Get a workspace with its repositories
+      operationId: getWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [collection_id]
+              required: [workspace_id]
               properties:
-                collection_id:
+                workspace_id:
                   type: string
-                  pattern: "^pc-[0-9a-z]{8}$"
+                  pattern: "^ws-[0-9a-z]{8}$"
       responses:
         '200':
           description: Success
@@ -808,33 +808,33 @@ paths:
                     properties:
                       data:
                         allOf:
-                          - $ref: '#/components/schemas/ProjectCollectionDetail'
+                          - $ref: '#/components/schemas/WorkspaceDetail'
                           - type: object
                             properties:
-                              project_count:
+                              repository_count:
                                 type: integer
                               wiki_binding_count:
                                 type: integer
-                                description: Number of Project-Wiki binding rows in the collection.
+                                description: Number of Repository-Wiki binding rows in the workspace.
                               unique_wiki_count:
                                 type: integer
-                                description: Number of distinct Wiki assets in the collection.
-                              projects:
+                                description: Number of distinct Wiki assets in the workspace.
+                              repositories:
                                 type: array
                                 items:
-                                  $ref: '#/components/schemas/KnowledgeProjectDetail'
+                                  $ref: '#/components/schemas/WorkspaceRepositoryDetail'
         '400':
-          description: collection_id missing or not a `pc-` id
+          description: workspace_id missing or not a `ws-` id
         '404':
           description: Not found, or belongs to another tenant/team
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/list:
+  /workspace/list:
     post:
-      tags: [Project-Collection]
-      summary: List a team's collections
-      operationId: listProjectCollections
+      tags: [Workspace]
+      summary: List a team's workspaces
+      operationId: listRepositoryWorkspaces
       requestBody:
         required: true
         content:
@@ -860,22 +860,22 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/update:
+  /workspace/update:
     post:
-      tags: [Project-Collection]
-      summary: Update collection name / description / visibility
-      operationId: updateProjectCollection
+      tags: [Workspace]
+      summary: Update workspace name / description / visibility
+      operationId: updateWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [collection_id]
+              required: [workspace_id]
               properties:
-                collection_id:
+                workspace_id:
                   type: string
-                  pattern: "^pc-[0-9a-z]{8}$"
+                  pattern: "^ws-[0-9a-z]{8}$"
                 name:
                   type: string
                 description:
@@ -895,25 +895,25 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/delete:
+  /workspace/delete:
     post:
-      tags: [Project-Collection]
-      summary: Delete a collection
+      tags: [Workspace]
+      summary: Delete a workspace
       description: |
-        Removes the collection row and its Collection↔Project bindings.
-        **Projects and their bound wiki assets are NOT deleted.**
-      operationId: deleteProjectCollection
+        Removes the workspace row and its Workspace↔Repository bindings.
+        **Repositories and their bound wiki assets are NOT deleted.**
+      operationId: deleteWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [collection_id]
+              required: [workspace_id]
               properties:
-                collection_id:
+                workspace_id:
                   type: string
-                  pattern: "^pc-[0-9a-z]{8}$"
+                  pattern: "^ws-[0-9a-z]{8}$"
       responses:
         '200':
           description: Deleted
@@ -922,21 +922,21 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/create:
+  /workspace/repository/create:
     post:
-      tags: [Project-Collection]
-      summary: Create a knowledge project
+      tags: [Workspace]
+      summary: Create a knowledge repository
       description: |
-        Generates `project_id` (`proj-` + 8 chars). Idempotent on
+        Generates `repository_id` (`repo-` + 8 chars). Idempotent on
         (service_id, team_id, name). `repository_urls` is metadata only — this
         service never clones anything.
-      operationId: createKnowledgeProject
+      operationId: createKnowledgeRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/KnowledgeProjectCreateRequest'
+              $ref: '#/components/schemas/WorkspaceRepositoryCreateRequest'
       responses:
         '201':
           description: Created
@@ -947,42 +947,42 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/get:
+  /workspace/repository/get:
     post:
-      tags: [Project-Collection]
-      summary: Get a project with its asset bindings and collection memberships
-      operationId: getKnowledgeProject
+      tags: [Workspace]
+      summary: Get a repository with its asset bindings and workspace memberships
+      operationId: getKnowledgeRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [project_id]
+              required: [repository_id]
               properties:
-                project_id:
+                repository_id:
                   type: string
-                  pattern: "^proj-[0-9a-z]{8}$"
+                  pattern: "^repo-[0-9a-z]{8}$"
       responses:
         '200':
           description: Success
         '400':
-          description: project_id missing or not a `proj-` id
+          description: repository_id missing or not a `repo-` id
         '404':
           description: Not found
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/list:
+  /workspace/repository/list:
     post:
-      tags: [Project-Collection]
-      summary: List projects, by team or by collection
+      tags: [Workspace]
+      summary: List repositories, by team or by workspace
       description: |
-        Pass `collection_id` to list a collection's members (no team_id needed — this
-        is what the Agent tool `list_projects` uses), or `team_id` to list every
-        project in the team. `collection_id` wins when both are present. The team
-        listing supports well over 100 projects; 10 is never a cap.
-      operationId: listKnowledgeProjects
+        Pass `workspace_id` to list a workspace's members (no team_id needed — this
+        is what the Agent tool `list_repositories` uses), or `team_id` to list every
+        repository in the team. `workspace_id` wins when both are present. The team
+        listing supports well over 100 repositories; 10 is never a cap.
+      operationId: listWorkspaceRepositories
       requestBody:
         required: true
         content:
@@ -990,9 +990,9 @@ paths:
             schema:
               type: object
               properties:
-                collection_id:
+                workspace_id:
                   type: string
-                  pattern: "^pc-[0-9a-z]{8}$"
+                  pattern: "^ws-[0-9a-z]{8}$"
                 team_id:
                   type: string
                 limit:
@@ -1005,28 +1005,28 @@ paths:
         '200':
           description: Success
         '400':
-          description: Neither collection_id nor team_id provided
+          description: Neither workspace_id nor team_id provided
         '404':
-          description: Collection not found
+          description: Workspace not found
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/update:
+  /workspace/repository/update:
     post:
-      tags: [Project-Collection]
-      summary: Update a project
-      operationId: updateKnowledgeProject
+      tags: [Workspace]
+      summary: Update a repository
+      operationId: updateKnowledgeRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [project_id]
+              required: [repository_id]
               properties:
-                project_id:
+                repository_id:
                   type: string
-                  pattern: "^proj-[0-9a-z]{8}$"
+                  pattern: "^repo-[0-9a-z]{8}$"
                 name:
                   type: string
                 description:
@@ -1054,25 +1054,25 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/delete:
+  /workspace/repository/delete:
     post:
-      tags: [Project-Collection]
-      summary: Delete a project
+      tags: [Workspace]
+      summary: Delete a repository
       description: |
-        Removes the project row, its collection memberships and its asset bindings.
+        Removes the repository row, its workspace memberships and its asset bindings.
         **The bound wiki assets are NOT deleted.**
-      operationId: deleteKnowledgeProject
+      operationId: deleteKnowledgeRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [project_id]
+              required: [repository_id]
               properties:
-                project_id:
+                repository_id:
                   type: string
-                  pattern: "^proj-[0-9a-z]{8}$"
+                  pattern: "^repo-[0-9a-z]{8}$"
       responses:
         '200':
           description: Deleted
@@ -1081,64 +1081,64 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/bind:
+  /workspace/repository/bind:
     post:
-      tags: [Project-Collection]
-      summary: Add a project to a collection
+      tags: [Workspace]
+      summary: Add a repository to a workspace
       description: |
         Idempotent — re-binding an existing pair returns `created: false` and creates
-        no duplicate row. The collection and the project must share the same
+        no duplicate row. The workspace and the repository must share the same
         `service_id` AND `team_id`; `team_id` in the body must match both. Any
         mismatch returns a generic 404.
-      operationId: bindProjectToCollection
+      operationId: bindRepositoryToWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [team_id, collection_id, project_id]
+              required: [team_id, workspace_id, repository_id]
               properties:
                 team_id:
                   type: string
-                collection_id:
+                workspace_id:
                   type: string
-                  pattern: "^pc-[0-9a-z]{8}$"
-                project_id:
+                  pattern: "^ws-[0-9a-z]{8}$"
+                repository_id:
                   type: string
-                  pattern: "^proj-[0-9a-z]{8}$"
+                  pattern: "^repo-[0-9a-z]{8}$"
                 position:
                   type: integer
-                  description: Display order inside the collection.
+                  description: Display order inside the workspace.
       responses:
         '200':
           description: Bound (`created` is false when the binding already existed)
         '400':
           description: Missing/ill-formed ids
         '404':
-          description: Collection or project unreachable (cross-tenant / cross-team)
+          description: Workspace or repository unreachable (cross-tenant / cross-team)
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/project/unbind:
+  /workspace/repository/unbind:
     post:
-      tags: [Project-Collection]
-      summary: Remove a project from a collection
-      description: The project itself is not deleted.
-      operationId: unbindProjectFromCollection
+      tags: [Workspace]
+      summary: Remove a repository from a workspace
+      description: The repository itself is not deleted.
+      operationId: unbindRepositoryFromWorkspace
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [team_id, collection_id, project_id]
+              required: [team_id, workspace_id, repository_id]
               properties:
                 team_id:
                   type: string
-                collection_id:
+                workspace_id:
                   type: string
-                project_id:
+                repository_id:
                   type: string
       responses:
         '200':
@@ -1148,30 +1148,30 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/asset/bind:
+  /workspace/asset/bind:
     post:
-      tags: [Project-Collection]
-      summary: Bind a wiki asset to a project
+      tags: [Workspace]
+      summary: Bind a wiki asset to a repository
       description: |
         `asset_type` defaults to `wiki`. The wiki must exist in the same
-        `service_id` AND `team_id` as the project. Idempotent.
+        `service_id` AND `team_id` as the repository. Idempotent.
 
         `code_graph` is modelled in the storage layer but **not bindable in this
         phase** — it returns 400 until cross-CodeGraph support ships.
-      operationId: bindAssetToProject
+      operationId: bindAssetToRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [team_id, project_id, asset_id]
+              required: [team_id, repository_id, asset_id]
               properties:
                 team_id:
                   type: string
-                project_id:
+                repository_id:
                   type: string
-                  pattern: "^proj-[0-9a-z]{8}$"
+                  pattern: "^repo-[0-9a-z]{8}$"
                 asset_id:
                   type: string
                   pattern: "^wiki-[0-9a-z]{8}$"
@@ -1185,27 +1185,27 @@ paths:
         '400':
           description: Ill-formed id, or a not-yet-supported asset_type
         '404':
-          description: Project or wiki unreachable
+          description: Repository or wiki unreachable
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/asset/unbind:
+  /workspace/asset/unbind:
     post:
-      tags: [Project-Collection]
-      summary: Unbind an asset from a project
+      tags: [Workspace]
+      summary: Unbind an asset from a repository
       description: The wiki asset itself is not deleted.
-      operationId: unbindAssetFromProject
+      operationId: unbindAssetFromRepository
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [team_id, project_id, asset_id]
+              required: [team_id, repository_id, asset_id]
               properties:
                 team_id:
                   type: string
-                project_id:
+                repository_id:
                   type: string
                 asset_id:
                   type: string
@@ -1221,28 +1221,28 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
-  /project-collection/wiki/search:
+  /workspace/wiki/search:
     post:
-      tags: [Project-Collection]
-      summary: Search every wiki in a collection (cross-project, RRF-fused)
+      tags: [Workspace]
+      summary: Search every wiki in a workspace (cross-repository, RRF-fused)
       description: |
         One request replaces N single-wiki searches.
 
-        Flow: expand Collection → Projects → bound wikis, drop missing/not-ready
+        Flow: expand Workspace → Repositories → bound wikis, drop missing/not-ready
         assets (recording why), query the remaining wikis through the existing
         single-wiki engine with bounded concurrency, attribute each hit to its
-        project, dedupe by `project_id + wiki_id + page_ref`, fuse with RRF
-        (`k = 60`), truncate to `limit` and group by project.
+        repository, dedupe by `repository_id + wiki_id + page_ref`, fuse with RRF
+        (`k = 60`), truncate to `limit` and group by repository.
 
         **Partial failure is a success.** A missing, not-ready or throwing wiki
-        appears in `failures[]` while the other projects still return results, and
-        `stats.partial` becomes true. An empty collection and a collection with no
+        appears in `failures[]` while the other repositories still return results, and
+        `stats.partial` becomes true. An empty workspace and a workspace with no
         ready wiki both return a well-formed empty result, never an error — so a
         caller can tell "no evidence" apart from "could not look".
 
-        A wiki shared by several projects is queried **once** but still produces one
-        evidence item per owning project; see the stats field descriptions.
-      operationId: searchProjectCollectionWikis
+        A wiki shared by several repositories is queried **once** but still produces one
+        evidence item per owning repository; see the stats field descriptions.
+      operationId: searchWorkspaceWikis
       requestBody:
         required: true
         content:
@@ -1260,13 +1260,13 @@ paths:
                   - type: object
                     properties:
                       data:
-                        $ref: '#/components/schemas/CrossWikiSearchResponse'
+                        $ref: '#/components/schemas/WorkspaceSearchResponse'
         '400':
-          description: Missing query, ill-formed ids, or project_ids outside the collection
+          description: Missing query, ill-formed ids, or repository_ids outside the workspace
         '404':
-          description: Collection unreachable
+          description: Workspace unreachable
         '503':
-          description: Cross-project search not wired in this deployment
+          description: Cross-repository search not wired in this deployment
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -1285,7 +1285,7 @@ paths:
         |---------|----------------------|------------------------------------------------------------------|
         | `wiki-` | `wiki`               | get_info, search, list_pages, read_page, get_graph, list_raw, read_raw |
         | `cg-`   | `code-graph`         | get_info, search, explore, callers, callees, impact, node, status, files |
-        | `pc-`   | `project-collection` | list_projects, search_wikis                                        |
+        | `ws-`   | `workspace` | list_repositories, search_wikis                                        |
 
         Management operations (create / delete / bind / ingest / sync) are never
         listed here.
@@ -1300,12 +1300,12 @@ paths:
               properties:
                 knowledge_id:
                   type: string
-                  description: "`wiki-...`, `cg-...` or `pc-...`"
+                  description: "`wiki-...`, `cg-...` or `ws-...`"
             examples:
-              projectCollection:
-                summary: Project Collection
+              workspace:
+                summary: Workspace
                 value:
-                  knowledge_id: pc-4a7b2c31
+                  knowledge_id: ws-4a7b2c31
       responses:
         '200':
           description: Success
@@ -1323,7 +1323,7 @@ paths:
                             type: string
                           type:
                             type: string
-                            enum: [wiki, code-graph, project-collection]
+                            enum: [wiki, code-graph, workspace]
                           name:
                             type: string
                           summary:
@@ -1373,18 +1373,18 @@ paths:
                   type: object
             examples:
               crossProjectSearch:
-                summary: Cross-project wiki search
+                summary: Cross-repository wiki search
                 value:
-                  knowledge_id: pc-4a7b2c31
+                  knowledge_id: ws-4a7b2c31
                   tool_name: search_wikis
                   params:
-                    query: "compare the document chunking methods of these projects"
+                    query: "compare the document chunking methods of these repositories"
                     limit: 20
-              listProjects:
-                summary: List the collection's projects
+              listRepositories:
+                summary: List the workspace's repositories
                 value:
-                  knowledge_id: pc-4a7b2c31
-                  tool_name: list_projects
+                  knowledge_id: ws-4a7b2c31
+                  tool_name: list_repositories
                   params: {}
       responses:
         '200':
@@ -1451,7 +1451,7 @@ components:
         task_id:
           type: string
 
-    # ── Project Collection Schemas ──
+    # ── Workspace Schemas ──
 
     AssetVisibility:
       type: string
@@ -1461,12 +1461,12 @@ components:
         Closed enum, aligned with MemoryCore `AssetVisibility`. Any other value is
         rejected with 400 — it is never stored.
 
-    ProjectCollectionDetail:
+    WorkspaceDetail:
       type: object
       properties:
-        collection_id:
+        workspace_id:
           type: string
-          pattern: "^pc-[0-9a-z]{8}$"
+          pattern: "^ws-[0-9a-z]{8}$"
         team_id:
           type: string
         name:
@@ -1491,26 +1491,26 @@ components:
           type: string
           enum: [ready]
           description: >-
-            A collection has no build pipeline of its own — it is queryable as soon as
+            A workspace has no build pipeline of its own — it is queryable as soon as
             it exists. Per-wiki readiness surfaces in a search response's `failures`.
         type:
           type: string
-          enum: [project-collection]
+          enum: [workspace]
           description: Knowledge-entity type, matching MemoryCore `KnowledgeType`.
         created_at:
           type: string
         updated_at:
           type: string
 
-    ProjectCollectionDetailResponse:
+    WorkspaceDetailResponse:
       allOf:
         - $ref: '#/components/schemas/ApiResponseEnvelope'
         - type: object
           properties:
             data:
-              $ref: '#/components/schemas/ProjectCollectionDetail'
+              $ref: '#/components/schemas/WorkspaceDetail'
 
-    ProjectCollectionCreateRequest:
+    WorkspaceCreateRequest:
       type: object
       required: [team_id, name]
       properties:
@@ -1528,12 +1528,12 @@ components:
         user_id:
           type: string
 
-    KnowledgeProjectDetail:
+    WorkspaceRepositoryDetail:
       type: object
       properties:
-        project_id:
+        repository_id:
           type: string
-          pattern: "^proj-[0-9a-z]{8}$"
+          pattern: "^repo-[0-9a-z]{8}$"
         team_id:
           type: string
         name:
@@ -1560,7 +1560,7 @@ components:
         updated_at:
           type: string
 
-    KnowledgeProjectCreateRequest:
+    WorkspaceRepositoryCreateRequest:
       type: object
       required: [team_id, name]
       properties:
@@ -1589,22 +1589,22 @@ components:
 
     CrossWikiSearchRequest:
       type: object
-      required: [collection_id, query]
+      required: [workspace_id, query]
       properties:
-        collection_id:
+        workspace_id:
           type: string
-          pattern: "^pc-[0-9a-z]{8}$"
+          pattern: "^ws-[0-9a-z]{8}$"
         query:
           type: string
           maxLength: 2000
-        project_ids:
+        repository_ids:
           type: array
           maxItems: 200
           items:
             type: string
-            pattern: "^proj-[0-9a-z]{8}$"
+            pattern: "^repo-[0-9a-z]{8}$"
           description: >-
-            Optional subset. Every entry must belong to the collection — a
+            Optional subset. Every entry must belong to the workspace — a
             non-member is a 400, never a silently narrowed search.
         limit:
           type: integer
@@ -1633,9 +1633,9 @@ components:
         One piece of traceable evidence. `snippet` comes verbatim from the search
         engine and is never LLM-generated.
       properties:
-        project_id:
+        repository_id:
           type: string
-        project_name:
+        repository_name:
           type: string
         source_type:
           type: string
@@ -1676,19 +1676,19 @@ components:
             hop:
               type: integer
 
-    CrossWikiSearchStats:
+    WorkspaceSearchStats:
       type: object
       description: >-
         The binding graph is many-to-many, so each count says explicitly what it
         counts.
       properties:
-        project_count:
+        repository_count:
           type: integer
-          description: Projects in scope after any `project_ids` filter.
+          description: Repositories in scope after any `repository_ids` filter.
         wiki_binding_count:
           type: integer
           description: >-
-            Project↔Wiki binding rows in scope. Ten projects binding the same wiki → 10.
+            Repository↔Wiki binding rows in scope. Ten repositories binding the same wiki → 10.
         unique_wiki_count:
           type: integer
           description: Distinct wiki assets behind those bindings. Same example → 1.
@@ -1699,18 +1699,18 @@ components:
         searched_wiki_count:
           type: integer
           description: >-
-            Distinct wikis the engine actually queried. A wiki shared by N projects is
+            Distinct wikis the engine actually queried. A wiki shared by N repositories is
             searched ONCE and counted once.
         failed_wiki_count:
           type: integer
           description: >-
             Distinct wikis that could not be queried — counted once however many
-            projects bind them.
+            repositories bind them.
         attribution_failure_count:
           type: integer
           description: >-
-            Length of `failures[]`: one entry per (project, wiki), so a caller can see
-            exactly which projects lost evidence.
+            Length of `failures[]`: one entry per (repository, wiki), so a caller can see
+            exactly which repositories lost evidence.
         candidate_count:
           type: integer
           description: Deduped candidates before the global `limit` truncation.
@@ -1721,13 +1721,13 @@ components:
           type: boolean
           description: True when `failures[]` is non-empty.
 
-    CrossWikiSearchResponse:
+    WorkspaceSearchResponse:
       type: object
       properties:
-        collection:
+        workspace:
           type: object
           properties:
-            collection_id:
+            workspace_id:
               type: string
             name:
               type: string
@@ -1740,13 +1740,13 @@ components:
           description: Globally fused, ordered by `fusion_score` with a deterministic tie-break.
         groups:
           type: array
-          description: Per-project view; `result_indexes` point into `results`.
+          description: Per-repository view; `result_indexes` point into `results`.
           items:
             type: object
             properties:
-              project_id:
+              repository_id:
                 type: string
-              project_name:
+              repository_name:
                 type: string
               result_count:
                 type: integer
@@ -1756,13 +1756,13 @@ components:
                   type: integer
         failures:
           type: array
-          description: Never silently dropped — one entry per (project, wiki) that failed.
+          description: Never silently dropped — one entry per (repository, wiki) that failed.
           items:
             type: object
             properties:
-              project_id:
+              repository_id:
                 type: string
-              project_name:
+              repository_name:
                 type: string
               asset_id:
                 type: string
@@ -1776,7 +1776,7 @@ components:
                 type: string
                 description: Present for `not_ready`; the wiki status that blocked the query.
         stats:
-          $ref: '#/components/schemas/CrossWikiSearchStats'
+          $ref: '#/components/schemas/WorkspaceSearchStats'
 
     # ── Wiki Schemas ──
 

@@ -1159,7 +1159,7 @@ export class MetadataService {
       skill: 0,
       code_graph: 0,
       llm_wiki: 0,
-      project_collection: 0,
+      workspace: 0,
       chat_memory: 0,
     });
 

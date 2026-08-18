@@ -22,11 +22,12 @@ export type TaskStatus = "running" | "completed";
 export type TaskSourceType = "manual" | "tapd" | "github" | "other";
 
 /**
- * 资产类型。`project_collection` 是复合知识资产（项目知识集）：它组织多个
- * KnowledgeProject 及其 Wiki，查询侧由 Knowledge Service 承担，元数据 / 权限 /
+ * 资产类型。`workspace` 是复合知识资产：它在一个 Team 内组织多个 Repository
+ * 及其 Wiki / CodeGraph，查询侧由 Knowledge Service 承担，元数据 / 权限 /
  * Agent 固定资产绑定仍走这里的统一资产链路（与 llm_wiki / code_graph 同权威）。
+ * asset_id == Knowledge Service 的 workspace_id（`ws-…`）。
  */
-export type AssetType = "skill" | "llm_wiki" | "code_graph" | "chat_memory" | "project_collection";
+export type AssetType = "skill" | "llm_wiki" | "code_graph" | "chat_memory" | "workspace";
 export type AssetVisibility = "private" | "team" | "restricted" | "agent" | "task";
 export type AssetStatus =
   | "draft"
@@ -213,7 +214,7 @@ export interface FixedAssetTypeCounts {
   code_graph: number;
   llm_wiki: number;
   chat_memory: number;
-  project_collection: number;
+  workspace: number;
 }
 
 /** 单个 agent 的固定资产分配汇总。 */

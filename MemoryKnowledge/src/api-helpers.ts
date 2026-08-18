@@ -7,8 +7,8 @@
 import type {
   CodeGraphRow,
   WikiRow,
-  ProjectCollectionRow,
-  KnowledgeProjectRow,
+  WorkspaceRow,
+  WorkspaceRepositoryRow,
 } from "./store/index.js";
 
 // ───────────────────────── IdFields ─────────────────────────
@@ -190,10 +190,10 @@ export function toCodeGraphDetail(row: CodeGraphRow): CodeGraphDetail {
   };
 }
 
-// ───────────────────────── ProjectCollectionDetail ─────────────────────────
+// ───────────────────────── WorkspaceDetail ─────────────────────────
 
-export interface ProjectCollectionDetail {
-  collection_id: string;
+export interface WorkspaceDetail {
+  workspace_id: string;
   team_id: string;
   name: string;
   description: string | null;
@@ -204,20 +204,20 @@ export interface ProjectCollectionDetail {
   /** Tools self-discovery base, e.g. `http://host:8421/v3`. */
   service_url: string | null;
   /**
-   * A Collection has no build pipeline of its own: it is queryable the moment it
+   * A Workspace has no build pipeline of its own: it is queryable the moment it
    * exists, and per-wiki readiness surfaces inside a search response's `failures`.
    * Reported as a constant so the control plane can treat it like any other asset.
    */
   status: "ready";
   /** Knowledge-entity type, matching MemoryCore's `KnowledgeType`. */
-  type: "project-collection";
+  type: "workspace";
   created_at: string;
   updated_at: string;
 }
 
-export function toProjectCollectionDetail(row: ProjectCollectionRow): ProjectCollectionDetail {
+export function toWorkspaceDetail(row: WorkspaceRow): WorkspaceDetail {
   return {
-    collection_id: row.collection_id,
+    workspace_id: row.workspace_id,
     team_id: row.team_id,
     name: row.name,
     description: row.description,
@@ -226,35 +226,37 @@ export function toProjectCollectionDetail(row: ProjectCollectionRow): ProjectCol
     visibility: row.visibility,
     service_url: row.service_url,
     status: "ready",
-    type: "project-collection",
+    type: "workspace",
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
-// ───────────────────────── KnowledgeProjectDetail ─────────────────────────
+// ───────────────────────── WorkspaceRepositoryDetail ─────────────────────────
 
-export interface KnowledgeProjectDetail {
-  project_id: string;
+export interface WorkspaceRepositoryDetail {
+  repository_id: string;
   team_id: string;
   name: string;
   description: string | null;
   repository_urls: string[];
   tags: string[];
+  default_branch: string | null;
   owner_user_id: string | null;
   visibility: string;
   created_at: string;
   updated_at: string;
 }
 
-export function toKnowledgeProjectDetail(row: KnowledgeProjectRow): KnowledgeProjectDetail {
+export function toWorkspaceRepositoryDetail(row: WorkspaceRepositoryRow): WorkspaceRepositoryDetail {
   return {
-    project_id: row.project_id,
+    repository_id: row.repository_id,
     team_id: row.team_id,
     name: row.name,
     description: row.description,
     repository_urls: row.repository_urls,
     tags: row.tags,
+    default_branch: row.default_branch,
     owner_user_id: row.owner_user_id,
     visibility: row.visibility,
     created_at: row.created_at,

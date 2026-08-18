@@ -8,7 +8,7 @@
  * Code-Graph (8):         code_search, code_explore, code_callers, code_callees,
  *                          code_impact, code_node, code_status, code_files
  * Wiki (4):               wiki_search, wiki_read, wiki_list, wiki_graph
- * Project Collection (2): project_collection_list_projects, project_collection_wiki_search
+ * Workspace (2):          workspace_list_repositories, workspace_wiki_search
  */
 
 export interface McpToolDef {
@@ -222,40 +222,40 @@ export const MCP_TOOLS: McpToolDef[] = [
     endpoint: "/wiki/graph",
   },
 
-  // ── Project Collection (2) — read-only, cross-project ──
+  // ── Workspace (2) — read-only, cross-repository ──
 
   {
-    name: "project_collection_list_projects",
+    name: "workspace_list_repositories",
     description:
-      "List the projects inside a project collection, with the wiki assets bound to each. Use it to see what a collection covers before searching it.",
+      "List the repositories inside a Workspace, with the wiki and code-graph assets bound to each. Use it to see what a Workspace covers before searching it.",
     inputSchema: {
       type: "object",
       properties: {
-        collection_id: { type: "string", description: "The project collection ID (pc-...)" },
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
       },
-      required: ["collection_id"],
+      required: ["workspace_id"],
     },
-    endpoint: "/project-collection/project/list",
+    endpoint: "/workspace/repository/list",
   },
   {
-    name: "project_collection_wiki_search",
+    name: "workspace_wiki_search",
     description:
-      "Search EVERY wiki in a project collection in one call. Prefer this over looping wiki_search per project. Results are fused with Reciprocal Rank Fusion (raw BM25 scores from different wikis are not comparable), and each item carries project_id/project_name, the wiki id and the page location so every claim stays traceable. Wikis that are missing, not ready, or that error out are reported in `failures` while the rest of the results are still returned.",
+      "Search a Workspace's repository wikis in one call. Prefer this over looping wiki_search per repository: the server routes the query to the most relevant repositories, searches only their wikis, and reranks every candidate against the query so the ordering is comparable across repositories. Each item carries repository_id/repository_name, the wiki id and the page location so every claim stays traceable. Wikis that are missing, not ready, or that error out are reported in `failures` while the rest of the results are still returned.",
     inputSchema: {
       type: "object",
       properties: {
-        collection_id: { type: "string", description: "The project collection ID (pc-...)" },
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
         query: { type: "string", description: "Natural-language question or keywords" },
-        project_ids: {
+        repository_ids: {
           type: "array",
           items: { type: "string" },
-          description: "Optional subset of projects to search. Each must belong to the collection. Omit to search all.",
+          description:
+            "Optional: restrict the search to these repositories (each must belong to the Workspace). Omit to let the server route the query itself.",
         },
-        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max fused results overall (default: 20)" },
-        per_wiki_limit: { type: "integer", minimum: 1, maximum: 50, description: "Candidates taken from each wiki (default: 10)" },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max evidence items returned (default: 20)" },
       },
-      required: ["collection_id", "query"],
+      required: ["workspace_id", "query"],
     },
-    endpoint: "/project-collection/wiki/search",
+    endpoint: "/workspace/wiki/search",
   },
 ];

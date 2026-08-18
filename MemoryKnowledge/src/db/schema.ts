@@ -7,11 +7,11 @@
  *   knowledge_wiki_audit       — wiki state-change audit log (append-only)
  *   knowledge_code_graph_audit — code-graph state-change audit log
  *
- * Composite-asset tables (cross-project design §7.1):
- *   knowledge_project_collection — `pc-...` scope grouping several projects
- *   knowledge_project            — `proj-...` logical owner of wiki/code-graph assets
- *   knowledge_collection_project — Collection ↔ Project binding (many-to-many)
- *   knowledge_project_asset      — Project ↔ wiki/code_graph asset binding
+ * Composite-asset tables (Team → Workspace → Repository → Wiki/CodeGraph):
+ *   knowledge_workspace            — `ws-...`   a Team's multi-repository knowledge scope
+ *   knowledge_repository           — `repo-...` one software repository inside Workspaces
+ *   knowledge_workspace_repository — Workspace ↔ Repository binding (many-to-many)
+ *   knowledge_repository_asset     — Repository ↔ wiki/code_graph asset binding
  *
  * Soft-delete via `deleted_at` + partial unique index (WHERE deleted_at IS NULL).
  */
@@ -144,14 +144,15 @@ export const llmBinding = sqliteTable("llm_binding", {
   updatedAt: text("updated_at").notNull(),
 });
 
-// ───────────────────────── knowledge_project_collection ─────────────────────────
-// Product concept "Workspace" → code name `ProjectCollection` (design §3.2).
-// A composite knowledge asset, NOT a Harness execution workspace.
+// ───────────────────────── knowledge_workspace ─────────────────────────
+// A Team's logical multi-repository knowledge workspace: a composite knowledge
+// asset an Agent can bind and query. It is NOT a Harness execution workspace and
+// not a working directory — only a knowledge organisation + retrieval scope.
 
-export const knowledgeProjectCollection = sqliteTable(
-  "knowledge_project_collection",
+export const knowledgeWorkspace = sqliteTable(
+  "knowledge_workspace",
   {
-    collectionId: text("collection_id").primaryKey(),
+    workspaceId: text("workspace_id").primaryKey(),
     serviceId: text("service_id").notNull(),
     teamId: text("team_id").notNull(),
     name: text("name").notNull(),
@@ -161,7 +162,7 @@ export const knowledgeProjectCollection = sqliteTable(
     /**
      * Tools self-discovery base (already includes the API prefix, e.g.
      * `http://host:8421/v3`). Same contract as knowledge_wiki.service_url so the
-     * control plane can register a Collection as a first-class knowledge asset.
+     * control plane can register a Workspace as a first-class knowledge asset.
      */
     serviceUrl: text("service_url"),
     createdAt: text("created_at").notNull(),
@@ -170,19 +171,22 @@ export const knowledgeProjectCollection = sqliteTable(
     deletedAt: text("deleted_at"),
   },
   (table) => [
-    uniqueIndex("idx_kpc_team_name")
+    uniqueIndex("idx_kws_team_name")
       .on(table.serviceId, table.teamId, table.name)
       .where(sql`deleted_at IS NULL`),
-    index("idx_kpc_team").on(table.serviceId, table.teamId),
+    index("idx_kws_team").on(table.serviceId, table.teamId),
   ],
 );
 
-// ───────────────────────── knowledge_project ─────────────────────────
+// ───────────────────────── knowledge_repository ─────────────────────────
+// One software repository managed by the Workspace system. Named
+// `WorkspaceRepository` in TypeScript so it never collides with a git library's
+// `Repository`; the UI/API calls it simply "Repository".
 
-export const knowledgeProject = sqliteTable(
-  "knowledge_project",
+export const knowledgeRepository = sqliteTable(
+  "knowledge_repository",
   {
-    projectId: text("project_id").primaryKey(),
+    repositoryId: text("repository_id").primaryKey(),
     serviceId: text("service_id").notNull(),
     teamId: text("team_id").notNull(),
     name: text("name").notNull(),
@@ -191,6 +195,8 @@ export const knowledgeProject = sqliteTable(
     repositoryUrlsJson: text("repository_urls_json"),
     /** JSON string array. */
     tagsJson: text("tags_json"),
+    /** Primary branch the repository's knowledge describes. Metadata only. */
+    defaultBranch: text("default_branch"),
     ownerUserId: text("owner_user_id"),
     visibility: text("visibility").notNull().default("team"),
     createdAt: text("created_at").notNull(),
@@ -198,45 +204,46 @@ export const knowledgeProject = sqliteTable(
     deletedAt: text("deleted_at"),
   },
   (table) => [
-    uniqueIndex("idx_kproj_team_name")
+    uniqueIndex("idx_krepo_team_name")
       .on(table.serviceId, table.teamId, table.name)
       .where(sql`deleted_at IS NULL`),
-    index("idx_kproj_team").on(table.serviceId, table.teamId),
+    index("idx_krepo_team").on(table.serviceId, table.teamId),
   ],
 );
 
-// ───────────────────────── knowledge_collection_project ─────────────────────────
-// Normalised many-to-many: one Project can join several Collections.
+// ───────────────────────── knowledge_workspace_repository ─────────────────────────
+// Normalised many-to-many: one Repository can join several Workspaces.
 // No service_id column — tenancy is always resolved through the parent rows.
 
-export const knowledgeCollectionProject = sqliteTable(
-  "knowledge_collection_project",
+export const knowledgeWorkspaceRepository = sqliteTable(
+  "knowledge_workspace_repository",
   {
-    collectionId: text("collection_id").notNull(),
-    projectId: text("project_id").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    repositoryId: text("repository_id").notNull(),
     position: integer("position").notNull().default(0),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.collectionId, table.projectId] }),
-    index("idx_kcp_project").on(table.projectId),
+    primaryKey({ columns: [table.workspaceId, table.repositoryId] }),
+    index("idx_kwsr_repository").on(table.repositoryId),
   ],
 );
 
-// ───────────────────────── knowledge_project_asset ─────────────────────────
-// asset_type: 'wiki' (phase 2 queries it) | 'code_graph' (model reserved, phase 4).
+// ───────────────────────── knowledge_repository_asset ─────────────────────────
+// asset_type: 'wiki' (queried today) | 'code_graph' (bindable now, cross-repository
+// graph reasoning lands in a later phase).
 
-export const knowledgeProjectAsset = sqliteTable(
-  "knowledge_project_asset",
+export const knowledgeRepositoryAsset = sqliteTable(
+  "knowledge_repository_asset",
   {
-    projectId: text("project_id").notNull(),
+    repositoryId: text("repository_id").notNull(),
     assetType: text("asset_type").notNull(),
     assetId: text("asset_id").notNull(),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.projectId, table.assetType, table.assetId] }),
-    index("idx_kpa_asset").on(table.assetType, table.assetId),
+    primaryKey({ columns: [table.repositoryId, table.assetType, table.assetId] }),
+    index("idx_kra_asset").on(table.assetType, table.assetId),
   ],
 );
 
@@ -247,10 +254,10 @@ export type KnowledgeWiki = typeof knowledgeWiki.$inferSelect;
 export type KnowledgeWikiAudit = typeof knowledgeWikiAudit.$inferSelect;
 export type KnowledgeCodeGraphAudit = typeof knowledgeCodeGraphAudit.$inferSelect;
 export type LlmBinding = typeof llmBinding.$inferSelect;
-export type KnowledgeProjectCollection = typeof knowledgeProjectCollection.$inferSelect;
-export type KnowledgeProject = typeof knowledgeProject.$inferSelect;
-export type KnowledgeCollectionProject = typeof knowledgeCollectionProject.$inferSelect;
-export type KnowledgeProjectAsset = typeof knowledgeProjectAsset.$inferSelect;
+export type KnowledgeWorkspace = typeof knowledgeWorkspace.$inferSelect;
+export type KnowledgeRepository = typeof knowledgeRepository.$inferSelect;
+export type KnowledgeWorkspaceRepository = typeof knowledgeWorkspaceRepository.$inferSelect;
+export type KnowledgeRepositoryAsset = typeof knowledgeRepositoryAsset.$inferSelect;
 
 /** Data format version constants (reserved field). */
 export const CODE_DATA_VERSION = 0;

@@ -19,7 +19,7 @@ const TAG = "[core-knowledge-client]";
 
 export interface KnowledgeItem {
   knowledge_id: string;
-  type: "wiki" | "code-graph" | "project-collection";
+  type: "wiki" | "code-graph" | "workspace";
   service_url: string;
   name: string;
   summary: string | null;
@@ -147,7 +147,7 @@ export class CoreKnowledgeClient {
   /**
    * 取某 agent 被绑定的 knowledge asset_id（= knowledge_id）集合。
    * 走内核 meta `/v3/meta/agent-fixed-asset/list-with-detail`（ForCaller，需 user-key）。
-   * 过滤 asset_type ∈ {llm_wiki, code_graph, project_collection}。失败/无 user-key → []。
+   * 过滤 asset_type ∈ {llm_wiki, code_graph, workspace}。失败/无 user-key → []。
    *
    * @param opts.serviceId Per-call override；带 spaceId 的调用方必须传。
    */
@@ -169,7 +169,7 @@ export class CoreKnowledgeClient {
         (it) =>
           it.asset_type === "llm_wiki" ||
           it.asset_type === "code_graph" ||
-          it.asset_type === "project_collection",
+          it.asset_type === "workspace",
       )
       .filter((it) => it.status !== "archived" && it.status !== "deprecated" && it.status !== "failed")
       .map((it) => it.asset_id);

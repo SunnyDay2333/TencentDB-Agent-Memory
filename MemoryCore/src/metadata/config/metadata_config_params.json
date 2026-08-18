@@ -42,9 +42,9 @@
           "allowed_scopes": ["global", "user"]
         },
         {
-          "param_name": "project_collection.enabled",
+          "param_name": "workspace.enabled",
           "param_value": "1",
-          "description": "是否允许使用 Project Collection（项目知识集）类资产",
+          "description": "是否允许使用 Workspace（跨仓库知识工作区）类资产",
           "allowed_scopes": ["global", "user"]
         },
         {

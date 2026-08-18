@@ -198,15 +198,15 @@ export interface SyncedWikiRef {
   team_id: string;
 }
 
-// ───────────────────────── Project Collection ─────────────────────────
-// Composite knowledge assets (cross-project design §7.1). Same tenancy contract
+// ───────────────────────── Workspace / Repository ─────────────────────────
+// Composite knowledge assets (Team → Workspace → Repository). Same tenancy contract
 // as the asset tables: `serviceId` is always the FIRST parameter, id-only reads
 // included, so a foreign tenant can never resolve another tenant's row.
 
 /**
  * Visibility values, aligned with MemoryCore's `AssetVisibility`
- * (`MemoryCore/src/metadata/types.ts`). Kept as a closed union so a Collection
- * registered as a `project_collection` meta asset can never carry a value the
+ * (`MemoryCore/src/metadata/types.ts`). Kept as a closed union so a Workspace
+ * registered as a `workspace` meta asset can never carry a value the
  * control plane would reject.
  */
 export const ASSET_VISIBILITIES = ["private", "team", "restricted", "agent", "task"] as const;
@@ -217,8 +217,8 @@ export function isAssetVisibility(value: unknown): value is AssetVisibility {
   return typeof value === "string" && (ASSET_VISIBILITIES as readonly string[]).includes(value);
 }
 
-export interface ProjectCollectionRow {
-  collection_id: string;
+export interface WorkspaceRow {
+  workspace_id: string;
   service_id: string;
   team_id: string;
   name: string;
@@ -232,7 +232,7 @@ export interface ProjectCollectionRow {
   deleted_at: string | null;
 }
 
-export interface CreateProjectCollectionInput {
+export interface CreateWorkspaceInput {
   service_id: string;
   team_id: string;
   name: string;
@@ -242,21 +242,23 @@ export interface CreateProjectCollectionInput {
   service_url?: string | null;
 }
 
-export interface ProjectCollectionPatch {
+export interface WorkspacePatch {
   name?: string;
   description?: string | null;
   visibility?: AssetVisibility;
   service_url?: string | null;
 }
 
-export interface KnowledgeProjectRow {
-  project_id: string;
+export interface WorkspaceRepositoryRow {
+  repository_id: string;
   service_id: string;
   team_id: string;
   name: string;
   description: string | null;
   repository_urls: string[];
   tags: string[];
+  /** Primary branch the repository's knowledge describes. Metadata only. */
+  default_branch: string | null;
   owner_user_id: string | null;
   visibility: AssetVisibility;
   created_at: string;
@@ -264,43 +266,48 @@ export interface KnowledgeProjectRow {
   deleted_at: string | null;
 }
 
-export interface CreateKnowledgeProjectInput {
+export interface CreateWorkspaceRepositoryInput {
   service_id: string;
   team_id: string;
   name: string;
   description?: string | null;
   repository_urls?: string[];
   tags?: string[];
+  default_branch?: string | null;
   owner_user_id?: string | null;
   visibility?: AssetVisibility;
 }
 
-export interface KnowledgeProjectPatch {
+export interface WorkspaceRepositoryPatch {
   name?: string;
   description?: string | null;
   repository_urls?: string[];
   tags?: string[];
+  default_branch?: string | null;
   visibility?: AssetVisibility;
 }
 
-/** Asset kinds a Project can own. `code_graph` is modelled now, queried in a later phase. */
-export type ProjectAssetType = "wiki" | "code_graph";
+/**
+ * Asset kinds a Repository can bind. Both are bindable; only `wiki` is queried in
+ * this phase — cross-repository CodeGraph reasoning lands later.
+ */
+export type RepositoryAssetType = "wiki" | "code_graph";
 
-export interface ProjectAssetBindingRow {
-  project_id: string;
-  asset_type: ProjectAssetType;
+export interface RepositoryAssetBindingRow {
+  repository_id: string;
+  asset_type: RepositoryAssetType;
   asset_id: string;
   created_at: string;
 }
 
-export interface CollectionProjectBindingRow {
-  collection_id: string;
-  project_id: string;
+export interface WorkspaceRepositoryBindingRow {
+  workspace_id: string;
+  repository_id: string;
   position: number;
   created_at: string;
 }
 
-/** Pagination for collection/project listings. Defaults deliberately allow >10 projects. */
+/** Pagination for workspace/repository listings. Defaults deliberately allow >10 repositories. */
 export interface PageOpts {
   limit?: number;
   offset?: number;
@@ -311,48 +318,48 @@ export interface PageOpts {
  * wiki/code-graph contract stays untouched, but it follows the same rules:
  * service-scoped everywhere, storage details never leak past this interface.
  */
-export interface IProjectCollectionStore {
-  // ── Collection ──
-  createCollection(input: CreateProjectCollectionInput): CreateResult<ProjectCollectionRow>;
-  getCollectionById(serviceId: string, collectionId: string): ProjectCollectionRow | null;
-  listCollections(serviceId: string, teamId: string, opts?: PageOpts): ProjectCollectionRow[];
-  countCollections(serviceId: string, teamId: string): number;
-  updateCollection(
+export interface IWorkspaceStore {
+  // ── Workspace ──
+  createWorkspace(input: CreateWorkspaceInput): CreateResult<WorkspaceRow>;
+  getWorkspaceById(serviceId: string, workspaceId: string): WorkspaceRow | null;
+  listWorkspaces(serviceId: string, teamId: string, opts?: PageOpts): WorkspaceRow[];
+  countWorkspaces(serviceId: string, teamId: string): number;
+  updateWorkspace(
     serviceId: string,
-    collectionId: string,
-    patch: ProjectCollectionPatch,
-  ): ProjectCollectionRow | null;
-  /** Hard-deletes the collection row and its project bindings. Bound wikis are untouched. */
-  deleteCollection(serviceId: string, collectionId: string): boolean;
+    workspaceId: string,
+    patch: WorkspacePatch,
+  ): WorkspaceRow | null;
+  /** Hard-deletes the workspace row and its repository bindings. Bound wikis are untouched. */
+  deleteWorkspace(serviceId: string, workspaceId: string): boolean;
 
-  // ── Project ──
-  createProject(input: CreateKnowledgeProjectInput): CreateResult<KnowledgeProjectRow>;
-  getProjectById(serviceId: string, projectId: string): KnowledgeProjectRow | null;
-  listProjects(serviceId: string, teamId: string, opts?: PageOpts): KnowledgeProjectRow[];
-  countProjects(serviceId: string, teamId: string): number;
-  updateProject(
+  // ── Repository ──
+  createRepository(input: CreateWorkspaceRepositoryInput): CreateResult<WorkspaceRepositoryRow>;
+  getRepositoryById(serviceId: string, repositoryId: string): WorkspaceRepositoryRow | null;
+  listRepositories(serviceId: string, teamId: string, opts?: PageOpts): WorkspaceRepositoryRow[];
+  countRepositories(serviceId: string, teamId: string): number;
+  updateRepository(
     serviceId: string,
-    projectId: string,
-    patch: KnowledgeProjectPatch,
-  ): KnowledgeProjectRow | null;
-  /** Hard-deletes the project row, its collection bindings and its asset bindings. */
-  deleteProject(serviceId: string, projectId: string): boolean;
+    repositoryId: string,
+    patch: WorkspaceRepositoryPatch,
+  ): WorkspaceRepositoryRow | null;
+  /** Hard-deletes the repository row, its workspace bindings and its asset bindings. */
+  deleteRepository(serviceId: string, repositoryId: string): boolean;
 
-  // ── Collection ↔ Project ──
+  // ── Workspace ↔ Repository ──
   /** Idempotent: re-binding an existing pair returns `existed: true`, no duplicate row. */
-  bindProject(collectionId: string, projectId: string, position?: number): CreateResult<CollectionProjectBindingRow>;
-  unbindProject(collectionId: string, projectId: string): boolean;
-  /** Projects of a collection, service-scoped through the project rows. Stable order. */
-  listCollectionProjects(serviceId: string, collectionId: string): KnowledgeProjectRow[];
-  /** Collections a project belongs to, service-scoped through the collection rows. */
-  listProjectCollections(serviceId: string, projectId: string): ProjectCollectionRow[];
-  isProjectInCollection(collectionId: string, projectId: string): boolean;
+  bindRepository(workspaceId: string, repositoryId: string, position?: number): CreateResult<WorkspaceRepositoryBindingRow>;
+  unbindRepository(workspaceId: string, repositoryId: string): boolean;
+  /** Repositories of a workspace, service-scoped through the repository rows. Stable order. */
+  listWorkspaceRepositories(serviceId: string, workspaceId: string): WorkspaceRepositoryRow[];
+  /** Workspaces a repository belongs to, service-scoped through the workspace rows. */
+  listRepositoryWorkspaces(serviceId: string, repositoryId: string): WorkspaceRow[];
+  isRepositoryInWorkspace(workspaceId: string, repositoryId: string): boolean;
 
-  // ── Project ↔ Asset ──
-  /** Idempotent on (project_id, asset_type, asset_id). */
-  bindAsset(projectId: string, assetType: ProjectAssetType, assetId: string): CreateResult<ProjectAssetBindingRow>;
-  unbindAsset(projectId: string, assetType: ProjectAssetType, assetId: string): boolean;
-  listProjectAssets(projectId: string, assetType?: ProjectAssetType): ProjectAssetBindingRow[];
+  // ── Repository ↔ Asset ──
+  /** Idempotent on (repository_id, asset_type, asset_id). */
+  bindAsset(repositoryId: string, assetType: RepositoryAssetType, assetId: string): CreateResult<RepositoryAssetBindingRow>;
+  unbindAsset(repositoryId: string, assetType: RepositoryAssetType, assetId: string): boolean;
+  listRepositoryAssets(repositoryId: string, assetType?: RepositoryAssetType): RepositoryAssetBindingRow[];
 }
 
 // ───────────────────────── Store interface ─────────────────────────

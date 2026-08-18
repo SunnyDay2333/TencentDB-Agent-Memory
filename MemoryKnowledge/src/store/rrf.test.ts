@@ -5,11 +5,11 @@ import { fuseByRrf, rrfContribution, RRF_K, type RankedCandidate } from "./rrf.j
 function candidate(
   key: string,
   localRank: number,
-  opts: { projectOrder?: number; wikiId?: string; pageRef?: string } = {},
+  opts: { repositoryOrder?: number; wikiId?: string; pageRef?: string } = {},
 ): RankedCandidate<string> {
   return {
     key,
-    projectOrder: opts.projectOrder ?? 0,
+    repositoryOrder: opts.repositoryOrder ?? 0,
     wikiId: opts.wikiId ?? "wiki-aaaaaaaa",
     pageRef: opts.pageRef ?? key,
     localRank,
@@ -67,13 +67,13 @@ describe("fuseByRrf", () => {
     expect(fused[0].payload).toBe("better");
   });
 
-  it("breaks score ties by project order, then wiki id, then page ref", () => {
+  it("breaks score ties by repository order, then wiki id, then page ref", () => {
     // All rank 1 → identical fusion scores; only the tie-break chain decides.
     const fused = fuseByRrf([
-      candidate("p1-wb-z", 1, { projectOrder: 1, wikiId: "wiki-b", pageRef: "z" }),
-      candidate("p0-wb-b", 1, { projectOrder: 0, wikiId: "wiki-b", pageRef: "b" }),
-      candidate("p0-wa-y", 1, { projectOrder: 0, wikiId: "wiki-a", pageRef: "y" }),
-      candidate("p0-wb-a", 1, { projectOrder: 0, wikiId: "wiki-b", pageRef: "a" }),
+      candidate("p1-wb-z", 1, { repositoryOrder: 1, wikiId: "wiki-b", pageRef: "z" }),
+      candidate("p0-wb-b", 1, { repositoryOrder: 0, wikiId: "wiki-b", pageRef: "b" }),
+      candidate("p0-wa-y", 1, { repositoryOrder: 0, wikiId: "wiki-a", pageRef: "y" }),
+      candidate("p0-wb-a", 1, { repositoryOrder: 0, wikiId: "wiki-b", pageRef: "a" }),
     ]);
     expect(fused.map((f) => f.payload)).toEqual(["p0-wa-y", "p0-wb-a", "p0-wb-b", "p1-wb-z"]);
     const scores = new Set(fused.map((f) => f.fusionScore));
@@ -82,9 +82,9 @@ describe("fuseByRrf", () => {
 
   it("is a stable, repeatable ordering for the same input", () => {
     const input = [
-      candidate("a", 1, { projectOrder: 2, wikiId: "wiki-c", pageRef: "p" }),
-      candidate("b", 1, { projectOrder: 1, wikiId: "wiki-b", pageRef: "q" }),
-      candidate("c", 1, { projectOrder: 0, wikiId: "wiki-a", pageRef: "r" }),
+      candidate("a", 1, { repositoryOrder: 2, wikiId: "wiki-c", pageRef: "p" }),
+      candidate("b", 1, { repositoryOrder: 1, wikiId: "wiki-b", pageRef: "q" }),
+      candidate("c", 1, { repositoryOrder: 0, wikiId: "wiki-a", pageRef: "r" }),
     ];
     const first = fuseByRrf(input).map((f) => f.payload);
     for (let i = 0; i < 20; i++) {

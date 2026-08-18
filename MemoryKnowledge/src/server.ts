@@ -22,7 +22,7 @@ import { createDb } from "./db/client.js";
 import { createKnowledgeModule } from "./module.js";
 import { createWikiRoutes } from "./routes/wiki.js";
 import { createCodeGraphRoutes } from "./routes/code-graph.js";
-import { createProjectCollectionRoutes } from "./routes/project-collection.js";
+import { createWorkspaceRoutes } from "./routes/workspace.js";
 import { createToolsRoutes } from "./routes/tools.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createLlmBindingRoutes } from "./routes/llm-binding.js";
@@ -75,10 +75,10 @@ export function createApp() {
     publicBaseUrl: config.publicBaseUrl,
   }));
 
-  // project-collection — composite knowledge asset management (pc- / proj-)
-  api.route("/project-collection", createProjectCollectionRoutes({
-    collectionService: knowledgeModule.collectionService,
-    collectionSearchService: knowledgeModule.collectionSearchService,
+  // workspace — composite knowledge asset management (ws- / repo-)
+  api.route("/workspace", createWorkspaceRoutes({
+    workspaceService: knowledgeModule.workspaceService,
+    workspaceRetriever: knowledgeModule.workspaceRetriever,
     publicBaseUrl: config.publicBaseUrl,
   }));
 
@@ -88,8 +88,8 @@ export function createApp() {
     wikiMgr: knowledgeModule.wikiMgr,
     cgService: knowledgeModule.cgService,
     instancePool: knowledgeModule.instancePool,
-    collectionService: knowledgeModule.collectionService,
-    collectionSearchService: knowledgeModule.collectionSearchService,
+    workspaceService: knowledgeModule.workspaceService,
+    workspaceRetriever: knowledgeModule.workspaceRetriever,
   }));
 
   // internal/* — control-plane endpoints (TMC / operator). Per-instance LLM routing.

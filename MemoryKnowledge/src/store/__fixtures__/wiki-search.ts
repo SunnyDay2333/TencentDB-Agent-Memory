@@ -1,5 +1,5 @@
 /**
- * Deterministic wiki-search fixtures for cross-project search tests.
+ * Deterministic wiki-search fixtures for cross-repository search tests.
  *
  * No LLM, no network, no real index — the injected `searchWiki` seam is replaced by a
  * table of canned hits so fusion, attribution and partial-failure behaviour can be
@@ -8,7 +8,7 @@
  */
 
 import type { SearchResponse, SearchResult } from "../../engines/wiki/types.js";
-import type { WikiSearchFn } from "../project-collection-search.js";
+import type { WikiSearchFn } from "../../retrieval/workspace-retriever.js";
 
 export interface FakeHit {
   path: string;

@@ -132,14 +132,14 @@ export async function runKs<T>(
 // asset_id == knowledge_id（wiki_id / cg_id），asset_type 映射如下。
 export const ASSET_TYPE_WIKI = 'llm_wiki';
 export const ASSET_TYPE_CODE_GRAPH = 'code_graph';
-/** 项目知识集（复合知识资产）；asset_id == KS 的 collection_id（pc-...）。 */
-export const ASSET_TYPE_PROJECT_COLLECTION = 'project_collection';
+/** 知识工作区（复合知识资产）；asset_id == KS 的 workspace_id（ws-...）。 */
+export const ASSET_TYPE_WORKSPACE = 'workspace';
 
 /** 三类知识资产的 asset_type 联合。 */
 export type KnowledgeAssetType =
   | typeof ASSET_TYPE_WIKI
   | typeof ASSET_TYPE_CODE_GRAPH
-  | typeof ASSET_TYPE_PROJECT_COLLECTION;
+  | typeof ASSET_TYPE_WORKSPACE;
 
 /**
  * create 时（ForCaller）幂等登记 meta_asset：asset_id = KS 返回的 knowledge_id。
@@ -377,19 +377,19 @@ export interface KnowledgeAssetListItem {
   branch?: string;
   commit_hash?: string | null;
   stats?: { files: number; nodes: number; edges: number } | null;
-  /** project_collection 专有：集合内 Project 数量。 */
-  project_count?: number;
-  /** project_collection 专有：Project-Wiki 绑定数与去重后的 Wiki 数。 */
+  /** workspace 专有：集合内 Repository 数量。 */
+  repository_count?: number;
+  /** workspace 专有：Repository-Wiki 绑定数与去重后的 Wiki 数。 */
   wiki_binding_count?: number;
   unique_wiki_count?: number;
-  /** project_collection 专有：工具自发现基址。 */
+  /** workspace 专有：工具自发现基址。 */
   service_url?: string | null;
   created_at?: string;
   updated_at?: string;
 }
 
 /**
- * Collection 的 KS join。Collection 没有构建流水线（创建即 ready），KS 侧补的是
+ * Workspace 的 KS join。Workspace 没有构建流水线（创建即 ready），KS 侧补的是
  * 项目数与 service_url —— 列表页要用它们显示"N 个项目"和判断是否可被 Agent 发现。
  */
 async function joinCollectionKs(
@@ -410,7 +410,7 @@ async function joinCollectionKs(
     updated_at: meta.updated_at,
   };
   try {
-    const ks = await kc.projectCollectionGet(meta.asset_id);
+    const ks = await kc.workspaceGet(meta.asset_id);
     return {
       ...base,
       name: ks.name,
@@ -418,7 +418,7 @@ async function joinCollectionKs(
       summary: ks.summary,
       status: ks.status,
       team_id: ks.team_id,
-      project_count: ks.project_count,
+      repository_count: ks.repository_count,
       wiki_binding_count: ks.wiki_binding_count,
       unique_wiki_count: ks.unique_wiki_count,
       service_url: ks.service_url,
@@ -519,7 +519,7 @@ export async function joinKnowledgeAssetsWithKs(
   const joiner =
     assetType === ASSET_TYPE_WIKI
       ? joinWikiKs
-      : assetType === ASSET_TYPE_PROJECT_COLLECTION
+      : assetType === ASSET_TYPE_WORKSPACE
         ? joinCollectionKs
         : joinCodeKs;
   const settled = await Promise.allSettled(assets.map((a) => joiner(kc, a)));
@@ -559,9 +559,9 @@ async function fetchKsOnlyItems(
   teamId: string,
   assetType: KnowledgeAssetType,
 ): Promise<KnowledgeAssetListItem[]> {
-  // Collection 的 meta_asset 在 create 时同步登记，不存在"KS 有而 meta 没有"的
+  // Workspace 的 meta_asset 在 create 时同步登记，不存在"KS 有而 meta 没有"的
   // 中间态（wiki/code-graph 的构建中状态才有），因此无需补 KS-only 项。
-  if (assetType === ASSET_TYPE_PROJECT_COLLECTION) return [];
+  if (assetType === ASSET_TYPE_WORKSPACE) return [];
   try {
     if (assetType === ASSET_TYPE_WIKI) {
       const res = await kc.wikiList(teamId);

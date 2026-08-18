@@ -33,65 +33,65 @@ export {
 
 export type {
   AssetVisibility,
-  IProjectCollectionStore,
-  ProjectCollectionRow,
-  CreateProjectCollectionInput,
-  ProjectCollectionPatch,
-  KnowledgeProjectRow,
-  CreateKnowledgeProjectInput,
-  KnowledgeProjectPatch,
-  ProjectAssetType,
-  ProjectAssetBindingRow,
-  CollectionProjectBindingRow,
+  IWorkspaceStore,
+  WorkspaceRow,
+  CreateWorkspaceInput,
+  WorkspacePatch,
+  WorkspaceRepositoryRow,
+  CreateWorkspaceRepositoryInput,
+  WorkspaceRepositoryPatch,
+  RepositoryAssetType,
+  RepositoryAssetBindingRow,
+  WorkspaceRepositoryBindingRow,
   PageOpts,
 } from "./types.js";
 
 export {
   genWikiId,
   genCodeGraphId,
-  genProjectCollectionId,
-  genKnowledgeProjectId,
+  genWorkspaceId,
+  genWorkspaceRepositoryId,
   isWikiId,
   isCodeGraphId,
-  isProjectCollectionId,
-  isKnowledgeProjectId,
+  isWorkspaceId,
+  isWorkspaceRepositoryId,
   WIKI_ID_PREFIX,
   CODE_GRAPH_ID_PREFIX,
-  PROJECT_COLLECTION_ID_PREFIX,
-  KNOWLEDGE_PROJECT_ID_PREFIX,
+  WORKSPACE_ID_PREFIX,
+  WORKSPACE_REPOSITORY_ID_PREFIX,
 } from "./ids.js";
 
-export { SqliteProjectCollectionStore } from "./project-collection-store.js";
-export { ProjectCollectionService, PROJECT_ASSET_TYPES } from "./project-collection-service.js";
+export { SqliteWorkspaceStore } from "./workspace-store.js";
+export { WorkspaceService, REPOSITORY_ASSET_TYPES } from "./workspace-service.js";
 export type {
-  ProjectCollectionServiceOptions,
+  WorkspaceServiceOptions,
   BindOutcome,
   UnbindOutcome,
   AssetUnbindOutcome,
-  ProjectWithAssets,
-} from "./project-collection-service.js";
+  RepositoryWithAssets,
+} from "./workspace-service.js";
 
 export type {
   KnowledgeEvidence,
   KnowledgeEvidenceSourceType,
   WikiEvidenceMetadata,
-} from "./evidence.js";
+} from "../retrieval/evidence.js";
 
 export { RRF_K, fuseByRrf, rrfContribution } from "./rrf.js";
 export type { RankedCandidate, FusedResult } from "./rrf.js";
 
-export { ProjectCollectionSearchService } from "./project-collection-search.js";
+export { WorkspaceRetriever } from "../retrieval/workspace-retriever.js";
 export type {
-  ProjectCollectionSearchOptions,
-  CrossWikiSearchParams,
-  CrossWikiSearchOutcome,
-  CrossWikiSearchResponse,
-  CrossWikiSearchStats,
-  ProjectGroup,
+  WorkspaceRetrieverOptions,
+  WorkspaceSearchParams,
+  WorkspaceSearchOutcome,
+  WorkspaceSearchResponse,
+  WorkspaceSearchStats,
+  RepositoryGroup,
   WikiFailure,
   WikiFailureReason,
   WikiSearchFn,
-} from "./project-collection-search.js";
+} from "../retrieval/workspace-retriever.js";
 
 export { BuildQueue } from "./build-queue.js";
 export { SerialQueue } from "./serial-queue.js";

@@ -16,10 +16,10 @@ import { WikiService, type WikiWorker } from "./store/index.js";
 import { CodeGraphService, type CodeGraphWorker } from "./store/index.js";
 import { BuildQueue } from "./store/index.js";
 import {
-  SqliteProjectCollectionStore,
-  ProjectCollectionService,
-  ProjectCollectionSearchService,
-  type IProjectCollectionStore,
+  SqliteWorkspaceStore,
+  WorkspaceService,
+  WorkspaceRetriever,
+  type IWorkspaceStore,
 } from "./store/index.js";
 import {
   createLlmBindingStore,
@@ -67,12 +67,12 @@ export interface KnowledgeModule {
   cgService: CodeGraphService;
   wikiMgr: WikiSourceManager;
   store: IKnowledgeStore;
-  /** Composite-asset metadata store (project collections / projects / bindings). */
-  collectionStore: IProjectCollectionStore;
+  /** Composite-asset metadata store (workspaces / repositories / bindings). */
+  workspaceStore: IWorkspaceStore;
   /** Composite-asset management service (CRUD + binding rules). */
-  collectionService: ProjectCollectionService;
+  workspaceService: WorkspaceService;
   /** Cross-project wiki search over a collection (RRF fusion + partial failures). */
-  collectionSearchService: ProjectCollectionSearchService;
+  workspaceRetriever: WorkspaceRetriever;
   instancePool: CodeGraphInstancePool;
   /** Per-instance LLM routing binding (proxy/byo), keyed by service_id. */
   llmBindingStore: ILlmBindingStore;
@@ -96,8 +96,8 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
 
   // Composite knowledge assets — a thin organisational layer over the same DB.
   // It reuses `store` for wiki lookups so binding validation shares one source of truth.
-  const collectionStore = new SqliteProjectCollectionStore(db);
-  const collectionService = new ProjectCollectionService({ store: collectionStore, assetStore: store });
+  const workspaceStore = new SqliteWorkspaceStore(db);
+  const workspaceService = new WorkspaceService({ store: workspaceStore, assetStore: store });
 
   // Per-instance LLM routing binding + resolver (proxy/byo → effective LlmConfig).
   // No binding → global LLM_MODE decides: 'custom' uses global LLM_* direct,
@@ -249,8 +249,8 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
 
   // Cross-project wiki search. Reuses the single-wiki engine once per bound wiki —
   // indexes are never merged — and resolves readiness/tenancy through `store`.
-  const collectionSearchService = new ProjectCollectionSearchService({
-    collectionService,
+  const workspaceRetriever = new WorkspaceRetriever({
+    workspaceService,
     assetStore: store,
     searchWiki: (wikiId, query, limit) => wikiMgr.search(wikiId, query, limit),
   });
@@ -322,9 +322,9 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     cgService,
     wikiMgr,
     store,
-    collectionStore,
-    collectionService,
-    collectionSearchService,
+    workspaceStore,
+    workspaceService,
+    workspaceRetriever,
     instancePool,
     llmBindingStore,
     autoSyncScheduler,

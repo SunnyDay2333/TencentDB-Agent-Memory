@@ -31,15 +31,15 @@ import type {
   CodeGraphSyncResult,
   CodeGraphToolResult,
   AssetVisibility,
-  ProjectCollectionDetail,
-  ProjectCollectionWithProjects,
-  ProjectCollectionListResult,
-  ProjectCollectionCreateInput,
-  KnowledgeProjectDetail,
-  KnowledgeProjectWithBindings,
-  KnowledgeProjectListResult,
-  KnowledgeProjectCreateInput,
-  ProjectBindResult,
+  WorkspaceDetail,
+  WorkspaceWithRepositories,
+  WorkspaceListResult,
+  WorkspaceCreateInput,
+  WorkspaceRepositoryDetail,
+  WorkspaceRepositoryWithBindings,
+  WorkspaceRepositoryListResult,
+  WorkspaceRepositoryCreateInput,
+  RepositoryBindResult,
   AssetBindResult,
   CrossWikiSearchInput,
   CrossWikiSearchResult,
@@ -201,14 +201,14 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     return this.post(`/v3/code-graph/${tool}`, { code_graph_id: codeGraphId, ...params });
   }
 
-  // ── Project Collection（KS /v3/project-collection/*）──
+  // ── Repository Workspace（KS /v3/workspace/*）──
 
-  async projectCollectionCreate(
+  async workspaceCreate(
     teamId: string,
-    input: ProjectCollectionCreateInput,
+    input: WorkspaceCreateInput,
     userId?: string,
-  ): Promise<ProjectCollectionDetail> {
-    return this.post('/v3/project-collection/create', {
+  ): Promise<WorkspaceDetail> {
+    return this.post('/v3/workspace/create', {
       team_id: teamId,
       name: input.name,
       description: input.description,
@@ -217,34 +217,34 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     });
   }
 
-  async projectCollectionGet(collectionId: string): Promise<ProjectCollectionWithProjects> {
-    return this.post('/v3/project-collection/get', { collection_id: collectionId });
+  async workspaceGet(workspaceId: string): Promise<WorkspaceWithRepositories> {
+    return this.post('/v3/workspace/get', { workspace_id: workspaceId });
   }
 
-  async projectCollectionList(
+  async workspaceList(
     teamId: string,
     opts?: { limit?: number; offset?: number },
-  ): Promise<ProjectCollectionListResult> {
-    return this.post('/v3/project-collection/list', { team_id: teamId, ...opts });
+  ): Promise<WorkspaceListResult> {
+    return this.post('/v3/workspace/list', { team_id: teamId, ...opts });
   }
 
-  async projectCollectionUpdate(
-    collectionId: string,
+  async workspaceUpdate(
+    workspaceId: string,
     patch: { name?: string; description?: string | null; visibility?: AssetVisibility },
-  ): Promise<ProjectCollectionDetail> {
-    return this.post('/v3/project-collection/update', { collection_id: collectionId, ...patch });
+  ): Promise<WorkspaceDetail> {
+    return this.post('/v3/workspace/update', { workspace_id: workspaceId, ...patch });
   }
 
-  async projectCollectionDelete(collectionId: string): Promise<{ collection_id: string; deleted: boolean }> {
-    return this.post('/v3/project-collection/delete', { collection_id: collectionId });
+  async workspaceDelete(workspaceId: string): Promise<{ workspace_id: string; deleted: boolean }> {
+    return this.post('/v3/workspace/delete', { workspace_id: workspaceId });
   }
 
-  async knowledgeProjectCreate(
+  async workspaceRepositoryCreate(
     teamId: string,
-    input: KnowledgeProjectCreateInput,
+    input: WorkspaceRepositoryCreateInput,
     userId?: string,
-  ): Promise<KnowledgeProjectDetail> {
-    return this.post('/v3/project-collection/project/create', {
+  ): Promise<WorkspaceRepositoryDetail> {
+    return this.post('/v3/workspace/repository/create', {
       team_id: teamId,
       name: input.name,
       description: input.description,
@@ -255,25 +255,25 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     });
   }
 
-  async knowledgeProjectGet(projectId: string): Promise<KnowledgeProjectWithBindings> {
-    return this.post('/v3/project-collection/project/get', { project_id: projectId });
+  async workspaceRepositoryGet(repositoryId: string): Promise<WorkspaceRepositoryWithBindings> {
+    return this.post('/v3/workspace/repository/get', { repository_id: repositoryId });
   }
 
-  async knowledgeProjectList(params: {
-    collectionId?: string;
+  async workspaceRepositoryList(params: {
+    workspaceId?: string;
     teamId?: string;
     limit?: number;
     offset?: number;
-  }): Promise<KnowledgeProjectListResult> {
-    // collection_id 优先：Agent / 集合详情页无需知道 team_id。
-    const body = params.collectionId
-      ? { collection_id: params.collectionId }
+  }): Promise<WorkspaceRepositoryListResult> {
+    // workspace_id 优先：Agent / 集合详情页无需知道 team_id。
+    const body = params.workspaceId
+      ? { workspace_id: params.workspaceId }
       : { team_id: params.teamId, limit: params.limit, offset: params.offset };
-    return this.post('/v3/project-collection/project/list', body);
+    return this.post('/v3/workspace/repository/list', body);
   }
 
-  async knowledgeProjectUpdate(
-    projectId: string,
+  async workspaceRepositoryUpdate(
+    repositoryId: string,
     patch: {
       name?: string;
       description?: string | null;
@@ -281,63 +281,63 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
       tags?: string[];
       visibility?: AssetVisibility;
     },
-  ): Promise<KnowledgeProjectDetail> {
-    return this.post('/v3/project-collection/project/update', { project_id: projectId, ...patch });
+  ): Promise<WorkspaceRepositoryDetail> {
+    return this.post('/v3/workspace/repository/update', { repository_id: repositoryId, ...patch });
   }
 
-  async knowledgeProjectDelete(projectId: string): Promise<{ project_id: string; deleted: boolean }> {
-    return this.post('/v3/project-collection/project/delete', { project_id: projectId });
+  async workspaceRepositoryDelete(repositoryId: string): Promise<{ repository_id: string; deleted: boolean }> {
+    return this.post('/v3/workspace/repository/delete', { repository_id: repositoryId });
   }
 
-  async projectCollectionBindProject(
+  async workspaceBindRepository(
     teamId: string,
-    collectionId: string,
-    projectId: string,
+    workspaceId: string,
+    repositoryId: string,
     position?: number,
-  ): Promise<ProjectBindResult> {
-    return this.post('/v3/project-collection/project/bind', {
+  ): Promise<RepositoryBindResult> {
+    return this.post('/v3/workspace/repository/bind', {
       team_id: teamId,
-      collection_id: collectionId,
-      project_id: projectId,
+      workspace_id: workspaceId,
+      repository_id: repositoryId,
       position,
     });
   }
 
-  async projectCollectionUnbindProject(
+  async workspaceUnbindRepository(
     teamId: string,
-    collectionId: string,
-    projectId: string,
-  ): Promise<ProjectBindResult> {
-    return this.post('/v3/project-collection/project/unbind', {
+    workspaceId: string,
+    repositoryId: string,
+  ): Promise<RepositoryBindResult> {
+    return this.post('/v3/workspace/repository/unbind', {
       team_id: teamId,
-      collection_id: collectionId,
-      project_id: projectId,
+      workspace_id: workspaceId,
+      repository_id: repositoryId,
     });
   }
 
-  async projectCollectionBindAsset(
+  async workspaceBindAsset(
     teamId: string,
-    projectId: string,
+    repositoryId: string,
     assetId: string,
     assetType = 'wiki',
   ): Promise<AssetBindResult> {
-    return this.post('/v3/project-collection/asset/bind', {
+    return this.post('/v3/workspace/asset/bind', {
       team_id: teamId,
-      project_id: projectId,
+      repository_id: repositoryId,
       asset_id: assetId,
       asset_type: assetType,
     });
   }
 
-  async projectCollectionUnbindAsset(
+  async workspaceUnbindAsset(
     teamId: string,
-    projectId: string,
+    repositoryId: string,
     assetId: string,
     assetType = 'wiki',
   ): Promise<AssetBindResult> {
-    return this.post('/v3/project-collection/asset/unbind', {
+    return this.post('/v3/workspace/asset/unbind', {
       team_id: teamId,
-      project_id: projectId,
+      repository_id: repositoryId,
       asset_id: assetId,
       asset_type: assetType,
     });
@@ -346,14 +346,14 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
   /**
    * 跨项目 Wiki 检索。不透传 concurrency —— 那是服务端安全阈值，不给前端调。
    */
-  async projectCollectionWikiSearch(
-    collectionId: string,
+  async workspaceWikiSearch(
+    workspaceId: string,
     input: CrossWikiSearchInput,
   ): Promise<CrossWikiSearchResult> {
-    return this.post('/v3/project-collection/wiki/search', {
-      collection_id: collectionId,
+    return this.post('/v3/workspace/wiki/search', {
+      workspace_id: workspaceId,
       query: input.query,
-      project_ids: input.project_ids,
+      repository_ids: input.repository_ids,
       limit: input.limit,
       per_wiki_limit: input.per_wiki_limit,
     });
