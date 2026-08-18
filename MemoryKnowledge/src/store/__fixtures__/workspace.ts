@@ -10,6 +10,13 @@ import { SqliteKnowledgeStore } from "../sqlite-store.js";
 import { SqliteWorkspaceStore } from "../workspace-store.js";
 import { WorkspaceService, type RepositoryChangeListener } from "../workspace-service.js";
 import type { WikiRow, CodeGraphRow } from "../types.js";
+import {
+  resolveWorkspaceRetrievalConfig,
+  SqliteRepositoryProfileStore,
+  LexicalRepositoryRetriever,
+  type WorkspaceRetrievalConfig,
+} from "../../retrieval/index.js";
+import { WorkspaceRetriever, type WikiSearchFn } from "../../retrieval/workspace-retriever.js";
 
 export const SERVICE_A = "mem-a";
 export const SERVICE_B = "mem-b";
@@ -133,4 +140,28 @@ export function seedTenRepositories(
   }
 
   return { workspaceId: workspace.workspace_id, repositoryIds, wikiIdsByRepository };
+}
+
+/**
+ * Wire a production-shaped WorkspaceRetriever onto a harness: real profile store, real
+ * profile service, real lexical router, deterministic fallback reranker.
+ *
+ * Tests that only care about the surrounding pipeline (routes, tools, partial failure)
+ * use this so they exercise the same construction the module factory does, instead of a
+ * hand-rolled subset that could drift from it.
+ */
+export function createTestWorkspaceRetriever(
+  h: TestHarness,
+  searchWiki: WikiSearchFn,
+  overrides: Partial<WorkspaceRetrievalConfig> = {},
+): WorkspaceRetriever {
+  const config = { ...resolveWorkspaceRetrievalConfig({}), ...overrides };
+  const profileStore = new SqliteRepositoryProfileStore(h.db);
+  return new WorkspaceRetriever({
+    workspaceService: h.service,
+    assetStore: h.assetStore,
+    searchWiki,
+    repositoryRetriever: new LexicalRepositoryRetriever({ profileStore, config: config.routing }),
+    config,
+  });
 }

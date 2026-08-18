@@ -76,6 +76,13 @@ beforeAll(async () => {
       team_id: TEAM_ID, repository_id: p.body.data.repository_id, asset_id: wikiId,
     });
   }
+
+  // Binding fires the profile refresh asynchronously (best-effort by contract). Drive
+  // the explicit refresh so the routing index is settled before the assertions run —
+  // this is the same public entry point an operator uses to repair a drifted profile.
+  for (const repositoryId of repositoryIds) {
+    await knowledgeModule.repositoryProfileService.refresh(SERVICE_ID, repositoryId);
+  }
 }, 60_000);
 
 afterAll(() => {
@@ -115,31 +122,60 @@ describe("createApp mounts the workspace routes under /v3", () => {
 });
 
 describe("cross-repository search through the real server", () => {
-  it("searches all ten repositories in one request over real BM25 indexes", async () => {
+  it("routes to a subset by default instead of opening all ten indexes", async () => {
     const res = await call("/workspace/wiki/search", {
-      workspace_id: workspaceId, query: "chunking", limit: 50,
+      workspace_id: workspaceId, query: "GraphRAG community chunking", limit: 50,
     });
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    expect(res.body.data.stats.repository_count).toBe(10);
-    expect(res.body.data.stats.unique_wiki_count).toBe(10);
-    expect(res.body.data.stats.searched_wiki_count).toBe(10);
+    expect(res.body.data.stats.retrieval_mode).toBe("routed");
+    expect(res.body.data.stats.workspace_repository_count).toBe(10);
+    expect(res.body.data.stats.selected_repository_count).toBeLessThan(10);
+    expect(res.body.data.stats.searched_wiki_count).toBeLessThan(10);
     expect(res.body.data.stats.partial).toBe(false);
-    expect(new Set(res.body.data.results.map((r: any) => r.repository_id)).size).toBe(10);
+    // The repository the query names is the one that gets opened.
+    expect(res.body.data.results.some((r: any) => r.repository_name === "GraphRAG")).toBe(true);
 
     const first = res.body.data.results[0];
     expect(first.location).toMatch(/^wiki\/concepts\//);
     expect(typeof first.raw_score).toBe("number");
-    expect(first.fusion_score).toBeGreaterThan(0);
+    expect(typeof first.ranking_score).toBe("number");
+    expect(["llm", "fallback"]).toContain(first.ranking_source);
+    expect(JSON.stringify(res.body)).not.toContain("fusion_score");
+  });
+
+  it("still supports the exhaustive baseline over real BM25 indexes", async () => {
+    const res = await call("/workspace/wiki/search", {
+      workspace_id: workspaceId, query: "chunking", limit: 50, retrieval_mode: "exhaustive",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.stats.retrieval_mode).toBe("exhaustive");
+    expect(res.body.data.stats.unique_wiki_count).toBe(10);
+    expect(res.body.data.stats.searched_wiki_count).toBe(10);
+    expect(res.body.data.stats.partial).toBe(false);
+    expect(new Set(res.body.data.results.map((r: any) => r.repository_id)).size).toBe(10);
   });
 
   it("honours a repository subset", async () => {
     const subset = repositoryIds.slice(0, 3);
     const res = await call("/workspace/wiki/search", {
-      workspace_id: workspaceId, query: "chunking", repository_ids: subset,
+      workspace_id: workspaceId,
+      query: "chunking",
+      repository_ids: subset,
+      retrieval_mode: "exhaustive",
     });
-    expect(res.body.data.stats.repository_count).toBe(3);
+    expect(res.body.data.stats.workspace_repository_count).toBe(3);
     expect(new Set(res.body.data.results.map((r: any) => r.repository_id))).toEqual(new Set(subset));
+  });
+
+  it("reports routing diagnostics under debug", async () => {
+    const res = await call("/workspace/wiki/search", {
+      workspace_id: workspaceId, query: "GraphRAG community chunking", debug: true,
+    });
+    const selected = res.body.data.debug.selected_repositories;
+    expect(selected.length).toBe(res.body.data.stats.selected_repository_count);
+    expect(selected[0].repository_name).toBe("GraphRAG");
+    expect(selected[0].routing_score).toBeGreaterThan(0);
   });
 
   it("400s a wrong-prefix workspace_id rather than 404", async () => {
@@ -156,13 +192,31 @@ describe("Agent self-discovery through the real server", () => {
     expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual(["list_repositories", "search_wikis"]);
   });
 
-  it("tools/call runs search_wikis across ten repositories", async () => {
+  it("tools/call runs ONE routed search_wikis — the Agent never loops repositories", async () => {
     const res = await call("/tools/call", {
-      knowledge_id: workspaceId, tool_name: "search_wikis", params: { query: "chunking", limit: 50 },
+      knowledge_id: workspaceId,
+      tool_name: "search_wikis",
+      params: { query: "GraphRAG community chunking", limit: 50 },
     });
     expect(res.status).toBe(200);
-    expect(res.body.data.stats.repository_count).toBe(10);
-    expect(new Set(res.body.data.results.map((r: any) => r.repository_id)).size).toBe(10);
+    expect(res.body.data.stats.workspace_repository_count).toBe(10);
+    expect(res.body.data.stats.selected_repository_count).toBeLessThan(10);
+    expect(res.body.data.results.some((r: any) => r.repository_name === "GraphRAG")).toBe(true);
+    // Every item carries repository provenance so the Agent can cite it.
+    for (const item of res.body.data.results) {
+      expect(item.repository_id).toMatch(/^repo-/);
+      expect(item.location).toBeTruthy();
+    }
+  });
+
+  it("tools/list exposes only the two read-only workspace tools", async () => {
+    const res = await call("/tools/list", { knowledge_id: workspaceId });
+    expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
+      "list_repositories",
+      "search_wikis",
+    ]);
+    // No tool claims cross-repository code reasoning, which does not exist yet.
+    expect(JSON.stringify(res.body)).not.toMatch(/code[_-]?graph/i);
   });
 
   it("tools/call rejects a non-whitelisted tool with 403", async () => {

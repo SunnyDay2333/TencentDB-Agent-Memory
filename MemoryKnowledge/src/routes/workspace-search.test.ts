@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { Hono } from "hono";
 
 import { createWorkspaceRoutes } from "./workspace.js";
-import { WorkspaceRetriever } from "../store/index.js";
 import type { WikiSearchFn } from "../store/index.js";
 import {
   createHarness,
+  createTestWorkspaceRetriever,
   makeWiki,
   seedTenRepositories,
   SERVICE_A,
@@ -28,11 +28,7 @@ function buildApp(searchWiki: WikiSearchFn, withSearch = true): Hono {
     createWorkspaceRoutes({
       workspaceService: h.service,
       workspaceRetriever: withSearch
-        ? new WorkspaceRetriever({
-            workspaceService: h.service,
-            assetStore: h.assetStore,
-            searchWiki,
-          })
+        ? createTestWorkspaceRetriever(h, searchWiki)
         : undefined,
     }),
   );
@@ -117,28 +113,48 @@ describe("POST /v3/workspace/wiki/search — validation", () => {
 });
 
 describe("POST /v3/workspace/wiki/search — results", () => {
-  it("returns the documented response shape for ten repositories", async () => {
-    const res = await search({ workspace_id: fixture.workspaceId, query: "比较这些项目的文档切分方法" });
+  /**
+   * The seeded fixture is deliberately featureless (`Repository 01`..`Repository 10`
+   * with no descriptions), so a topical query has nothing to route on. That makes it the
+   * right fixture for the pipeline-shape assertions below, and it exercises the
+   * deterministic fallback path at the same time. Routing QUALITY is measured against
+   * the microservice fixture in `retrieval/repository-retriever.test.ts`.
+   */
+  it("returns the documented response shape", async () => {
+    const res = await search({
+      workspace_id: fixture.workspaceId,
+      query: "比较这些仓库的文档切分方法",
+      retrieval_mode: "exhaustive",
+    });
     expect(res.status).toBe(200);
     const body = await json(res);
     expect(body.code).toBe(0);
 
     expect(body.data.workspace).toEqual({ workspace_id: fixture.workspaceId, name: "RAG Related Work" });
-    expect(body.data.query).toBe("比较这些项目的文档切分方法");
+    expect(body.data.query).toBe("比较这些仓库的文档切分方法");
     expect(body.data.results).toHaveLength(10);
     expect(body.data.groups).toHaveLength(10);
     expect(body.data.failures).toEqual([]);
     expect(body.data.stats).toEqual({
-      repository_count: 10,
+      workspace_repository_count: 10,
+      repository_candidate_count: 10,
+      selected_repository_count: 10,
       wiki_binding_count: 10,
       unique_wiki_count: 10,
-      wiki_count: 10,
       searched_wiki_count: 10,
       failed_wiki_count: 0,
       attribution_failure_count: 0,
       candidate_count: 10,
+      reranked_candidate_count: 10,
       returned_count: 10,
       partial: false,
+      routing_fallback: false,
+      retrieval_mode: "exhaustive",
+      ranking_source: "fallback",
+      routing_latency_ms: expect.any(Number),
+      retrieval_latency_ms: expect.any(Number),
+      rerank_latency_ms: expect.any(Number),
+      total_latency_ms: expect.any(Number),
     });
 
     const first = body.data.results[0];
@@ -150,32 +166,83 @@ describe("POST /v3/workspace/wiki/search — results", () => {
       "title",
       "location",
       "snippet",
+      "repository_score",
       "local_rank",
       "raw_score",
-      "fusion_score",
+      "rerank_score",
+      "ranking_score",
+      "ranking_source",
       "metadata",
     ]) {
       expect(first, `missing ${field}`).toHaveProperty(field);
     }
     expect(first.metadata.page_ref).toBe(first.location);
+    // The retired RRF field must not be anywhere in the payload.
+    expect(JSON.stringify(body)).not.toContain("fusion_score");
+  });
+
+  it("routes by default instead of opening every wiki", async () => {
+    const body = await json(await search({ workspace_id: fixture.workspaceId, query: "chunking" }));
+    expect(body.data.stats.retrieval_mode).toBe("routed");
+    expect(body.data.stats.workspace_repository_count).toBe(10);
+    expect(body.data.stats.selected_repository_count).toBeLessThan(10);
+    expect(body.data.stats.searched_wiki_count).toBeLessThan(10);
+    // Only the selected wikis are actually queried — the rest are never touched.
+    expect(calls.length).toBe(body.data.stats.searched_wiki_count);
+  });
+
+  it("marks a routing fallback when the query matches no repository profile", async () => {
+    const body = await json(await search({ workspace_id: fixture.workspaceId, query: "chunking" }));
+    // The featureless fixture cannot match lexically, so this is the fallback path.
+    expect(body.data.stats.routing_fallback).toBe(true);
+    expect(body.data.stats.selected_repository_count).toBeGreaterThan(0);
   });
 
   it("honours a repository subset", async () => {
     const subset = [fixture.repositoryIds[1], fixture.repositoryIds[6]];
-    const body = await json(await search({ workspace_id: fixture.workspaceId, query: "q", repository_ids: subset }));
-    expect(body.data.stats.repository_count).toBe(2);
+    const body = await json(
+      await search({
+        workspace_id: fixture.workspaceId,
+        query: "q",
+        repository_ids: subset,
+        retrieval_mode: "exhaustive",
+      }),
+    );
+    expect(body.data.stats.workspace_repository_count).toBe(2);
     expect(new Set(body.data.results.map((r: any) => r.repository_id))).toEqual(new Set(subset));
   });
 
-  it("honours limit and per_wiki_limit", async () => {
+  it("honours limit and the internal per_wiki_limit", async () => {
     app = buildApp(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 5), calls }));
     const body = await json(
-      await search({ workspace_id: fixture.workspaceId, query: "q", limit: 7, per_wiki_limit: 3 }),
+      await search({
+        workspace_id: fixture.workspaceId,
+        query: "q",
+        limit: 7,
+        per_wiki_limit: 3,
+        retrieval_mode: "exhaustive",
+      }),
     );
     expect(calls.every((c) => c.limit === 3)).toBe(true);
     expect(body.data.results).toHaveLength(7);
     expect(body.data.stats.candidate_count).toBe(30);
     expect(body.data.stats.returned_count).toBe(7);
+  });
+
+  it("rejects an unknown retrieval_mode rather than silently defaulting", async () => {
+    const res = await search({ workspace_id: fixture.workspaceId, query: "q", retrieval_mode: "magic" });
+    expect(res.status).toBe(400);
+    expect((await json(res)).message).toContain("retrieval_mode");
+  });
+
+  it("returns debug detail only when asked", async () => {
+    const plain = await json(await search({ workspace_id: fixture.workspaceId, query: "q" }));
+    expect(plain.data.debug).toBeUndefined();
+
+    const debug = await json(await search({ workspace_id: fixture.workspaceId, query: "q", debug: true }));
+    expect(debug.data.debug.selected_repositories).toHaveLength(
+      debug.data.stats.selected_repository_count,
+    );
   });
 
   it("returns a structurally valid empty result for an empty workspace", async () => {
@@ -186,7 +253,7 @@ describe("POST /v3/workspace/wiki/search — results", () => {
     expect(body.data.results).toEqual([]);
     expect(body.data.groups).toEqual([]);
     expect(body.data.stats.partial).toBe(false);
-    expect(body.data.stats.repository_count).toBe(0);
+    expect(body.data.stats.workspace_repository_count).toBe(0);
   });
 
   it("reports partial failure but still returns the healthy repositories", async () => {
@@ -200,7 +267,11 @@ describe("POST /v3/workspace/wiki/search — results", () => {
       makeFakeWikiSearch({ hits: hitsForFixture(fixture), errors: { [brokenWiki]: "index corrupt" } }),
     );
 
-    const res = await search({ workspace_id: fixture.workspaceId, query: "q" });
+    const res = await search({
+      workspace_id: fixture.workspaceId,
+      query: "q",
+      retrieval_mode: "exhaustive",
+    });
     expect(res.status).toBe(200);
     const body = await json(res);
 
@@ -209,7 +280,7 @@ describe("POST /v3/workspace/wiki/search — results", () => {
     expect(body.data.stats.failed_wiki_count).toBe(2);
     const reasons = body.data.failures.map((f: any) => f.reason).sort();
     expect(reasons).toEqual(["error", "not_ready"]);
-    // Failures name the repository, not just the asset — the Harness needs to know what is missing.
+    // Failures name the repository, not just the asset — an Agent needs to know what is missing.
     expect(body.data.failures.every((f: any) => f.repository_id && f.repository_name)).toBe(true);
   });
 
@@ -218,8 +289,10 @@ describe("POST /v3/workspace/wiki/search — results", () => {
     const wikiId = fixture.wikiIdsByRepository.get(repositoryId)![0];
     h.assetStore.updateWikiStatus(SERVICE_A, wikiId, { status: "pending" });
 
-    const body = await json(await search({ workspace_id: fixture.workspaceId, query: "q" }));
-    expect(body.data.stats.repository_count).toBe(10);
+    const body = await json(
+      await search({ workspace_id: fixture.workspaceId, query: "q", retrieval_mode: "exhaustive" }),
+    );
+    expect(body.data.stats.workspace_repository_count).toBe(10);
     expect(body.data.stats.wiki_binding_count).toBe(10);
     expect(body.data.stats.searched_wiki_count).toBe(9);
     expect(body.data.results.some((r: any) => r.repository_id === repositoryId)).toBe(false);
@@ -233,9 +306,11 @@ describe("POST /v3/workspace/wiki/search — results", () => {
     hits[extra.wiki_id] = [{ path: "wiki/sources/paper.md", title: "Paper", score: 7 }];
     app = buildApp(makeFakeWikiSearch({ hits, calls }));
 
-    const body = await json(await search({ workspace_id: fixture.workspaceId, query: "q" }));
+    const body = await json(
+      await search({ workspace_id: fixture.workspaceId, query: "q", retrieval_mode: "exhaustive" }),
+    );
     expect(body.data.stats.wiki_binding_count).toBe(11);
-    const forProject = body.data.results.filter((r: any) => r.repository_id === repositoryId);
-    expect(forProject).toHaveLength(2);
+    const forRepository = body.data.results.filter((r: any) => r.repository_id === repositoryId);
+    expect(forRepository).toHaveLength(2);
   });
 });

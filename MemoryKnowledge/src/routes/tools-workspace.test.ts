@@ -10,13 +10,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createToolsRoutes } from "./tools.js";
-import { WikiService, CodeGraphService, WorkspaceRetriever } from "../store/index.js";
+import { WikiService, CodeGraphService } from "../store/index.js";
 import type { WikiSearchFn } from "../store/index.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
 import type { SearchResponse } from "../engines/wiki/types.js";
 import {
   createHarness,
+  createTestWorkspaceRetriever,
   seedTenRepositories,
   SERVICE_A,
   SERVICE_B,
@@ -91,11 +92,7 @@ function buildApp(opts: { withCollection?: boolean } = {}): Hono {
       ...(withCollection
         ? {
             workspaceService: h.service,
-            workspaceRetriever: new WorkspaceRetriever({
-              workspaceService: h.service,
-              assetStore: h.assetStore,
-              searchWiki,
-            }),
+            workspaceRetriever: createTestWorkspaceRetriever(h, searchWiki),
           }
         : {}),
     }),
@@ -170,7 +167,7 @@ describe("/tools/call on a repository workspace", () => {
     expect(body.data.items[0].assets[0]).toMatchObject({ asset_type: "wiki" });
   });
 
-  it("search_wikis runs one cross-repository search and returns sourced evidence", async () => {
+  it("search_wikis runs ONE routed search and returns sourced evidence", async () => {
     const res = await post("/call", {
       knowledge_id: fixture.workspaceId,
       tool_name: "search_wikis",
@@ -179,16 +176,24 @@ describe("/tools/call on a repository workspace", () => {
     expect(res.status).toBe(200);
     const body = await json(res);
 
-    expect(body.data.results).toHaveLength(10);
-    expect(body.data.stats.repository_count).toBe(10);
-    expect(body.data.groups).toHaveLength(10);
-    expect(wikiSearchCalls).toHaveLength(10);
+    // The Agent made one call; the server decided how many wikis to open, and it is
+    // fewer than the workspace holds. This is the whole point of the tool.
+    expect(body.data.stats.workspace_repository_count).toBe(10);
+    expect(body.data.stats.selected_repository_count).toBeLessThan(10);
+    expect(wikiSearchCalls.length).toBe(body.data.stats.searched_wiki_count);
+    expect(body.data.results.length).toBeGreaterThan(0);
+    expect(body.data.groups.length).toBeGreaterThan(0);
+
     for (const evidence of body.data.results) {
       expect(evidence.repository_id).toMatch(/^repo-/);
+      expect(evidence.repository_name).toBeTruthy();
       expect(evidence.asset_id).toMatch(/^wiki-/);
       expect(evidence.location).toBeTruthy();
-      expect(typeof evidence.fusion_score).toBe("number");
+      expect(["llm", "fallback"]).toContain(evidence.ranking_source);
+      expect(typeof evidence.ranking_score).toBe("number");
     }
+    // The retired RRF score must not reach an Agent.
+    expect(JSON.stringify(body)).not.toContain("fusion_score");
   });
 
   it("search_wikis honours repository_ids and limits", async () => {
@@ -200,8 +205,28 @@ describe("/tools/call on a repository workspace", () => {
         params: { query: "chunking", repository_ids: subset, limit: 1 },
       }),
     );
-    expect(body.data.stats.repository_count).toBe(2);
+    expect(body.data.stats.workspace_repository_count).toBe(2);
     expect(body.data.results).toHaveLength(1);
+    expect(subset).toContain(body.data.results[0].repository_id);
+  });
+
+  it("does not expose retrieval infrastructure knobs to an Agent", async () => {
+    // An Agent passing these must not be able to reshape ranking; they are ignored.
+    const body = await json(
+      await post("/call", {
+        knowledge_id: fixture.workspaceId,
+        tool_name: "search_wikis",
+        params: {
+          query: "chunking",
+          retrieval_mode: "exhaustive",
+          repository_limit: 10,
+          per_wiki_limit: 50,
+          concurrency: 32,
+        },
+      }),
+    );
+    expect(body.data.stats.retrieval_mode).toBe("routed");
+    expect(body.data.stats.selected_repository_count).toBeLessThan(10);
   });
 
   it("400s a search without a query and a bad repository_ids payload", async () => {

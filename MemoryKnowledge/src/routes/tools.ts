@@ -460,12 +460,12 @@ async function executeWorkspaceTool(
 ): Promise<Response> {
   switch (toolName) {
     case "list_repositories": {
-      const projects = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
+      const repositories = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
       return Response.json(
         wrapOk({
           workspace_id: workspaceId,
-          total: projects.length,
-          items: projects.map((p) => ({
+          total: repositories.length,
+          items: repositories.map((p) => ({
             ...toWorkspaceRepositoryDetail(p),
             assets: (workspaceService.listRepositoryAssets(serviceId, p.repository_id) ?? []).map((a) => ({
               asset_type: a.asset_type,
@@ -483,25 +483,28 @@ async function executeWorkspaceTool(
       let repositoryIds: string[] | undefined;
       if (params.repository_ids !== undefined) {
         if (!Array.isArray(params.repository_ids) || !params.repository_ids.every((v) => isValidIdSegment(v))) {
-          return Response.json(wrapError(400, "repository_ids must be an array of project ids"), { status: 400 });
+          return Response.json(wrapError(400, "repository_ids must be an array of repository ids"), { status: 400 });
         }
         repositoryIds = params.repository_ids as string[];
       }
 
+      // Only `query`, `repository_ids` and `limit` are forwarded. Retrieval
+      // infrastructure — routing width, per-wiki depth, concurrency, retrieval mode,
+      // debug output — is server configuration and is deliberately NOT reachable from an
+      // Agent: it would let a caller silently reshape ranking between calls.
       const outcome = await searchService.search({
         serviceId,
         workspaceId,
         query,
         repositoryIds,
         limit: typeof params.limit === "number" ? params.limit : undefined,
-        perWikiLimit: typeof params.per_wiki_limit === "number" ? params.per_wiki_limit : undefined,
       });
       if (outcome.kind === "workspace_not_found") {
         return Response.json(wrapError(404, "workspace not found"), { status: 404 });
       }
       if (outcome.kind === "invalid_repository_ids") {
         return Response.json(
-          wrapError(400, `repository_ids not in this collection: ${outcome.repositoryIds.join(", ")}`),
+          wrapError(400, `repository_ids not in this workspace: ${outcome.repositoryIds.join(", ")}`),
           { status: 400 },
         );
       }

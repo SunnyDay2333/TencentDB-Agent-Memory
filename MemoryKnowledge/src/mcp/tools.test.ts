@@ -12,8 +12,12 @@ import { Hono } from "hono";
 
 import { MCP_TOOLS } from "./tools.js";
 import { createWorkspaceRoutes } from "../routes/workspace.js";
-import { WorkspaceRetriever } from "../store/index.js";
-import { createHarness, seedTenRepositories, SERVICE_A } from "../store/__fixtures__/workspace.js";
+import {
+  createHarness,
+  createTestWorkspaceRetriever,
+  seedTenRepositories,
+  SERVICE_A,
+} from "../store/__fixtures__/workspace.js";
 import { makeFakeWikiSearch } from "../store/__fixtures__/wiki-search.js";
 
 function tool(name: string) {
@@ -89,11 +93,7 @@ describe("MCP endpoints resolve against the real routes", () => {
       "/workspace",
       createWorkspaceRoutes({
         workspaceService: h.service,
-        workspaceRetriever: new WorkspaceRetriever({
-          workspaceService: h.service,
-          assetStore: h.assetStore,
-          searchWiki: makeFakeWikiSearch({ hits }),
-        }),
+        workspaceRetriever: createTestWorkspaceRetriever(h, makeFakeWikiSearch({ hits })),
       }),
     );
     app.route("/v3", api);
@@ -117,6 +117,10 @@ describe("MCP endpoints resolve against the real routes", () => {
       query: "chunking",
     });
     expect(searchRes.status).toBe(200);
-    expect((await searchRes.json() as any).data.results).toHaveLength(10);
+    const searchBody = (await searchRes.json()) as any;
+    // The server routes: it opens a subset, not all ten wikis.
+    expect(searchBody.data.stats.workspace_repository_count).toBe(10);
+    expect(searchBody.data.stats.selected_repository_count).toBeLessThan(10);
+    expect(searchBody.data.results.length).toBeGreaterThan(0);
   });
 });

@@ -27,6 +27,15 @@ import {
   type ILlmBindingStore,
 } from "./store/llm-binding-store.js";
 import { createWikiSourceManager, type WikiSourceManager } from "./engines/wiki/index.js";
+import { createLlmClient } from "./engines/wiki/ingest-v2/llm.js";
+import {
+  resolveWorkspaceRetrievalConfig,
+  SqliteRepositoryProfileStore,
+  RepositoryProfileService,
+  LexicalRepositoryRetriever,
+  type WorkspaceRetrievalConfig,
+} from "./retrieval/index.js";
+import { LlmEvidenceReranker, type EvidenceReranker } from "./retrieval/reranker.js";
 import { indexProject, openIndex, syncIndex, getStats, closeIndex, type CodeGraphInstance } from "./engines/code/index.js";
 import { SourceFetcherRegistry } from "./source-fetcher/index.js";
 import { createLogger } from "./logger.js";
@@ -71,8 +80,12 @@ export interface KnowledgeModule {
   workspaceStore: IWorkspaceStore;
   /** Composite-asset management service (CRUD + binding rules). */
   workspaceService: WorkspaceService;
-  /** Cross-project wiki search over a collection (RRF fusion + partial failures). */
+  /** Routed cross-repository wiki search over a Workspace (routing → retrieval → rerank). */
   workspaceRetriever: WorkspaceRetriever;
+  /** Repository routing profiles — the only writer of the profile / FTS tables. */
+  repositoryProfileService: RepositoryProfileService;
+  /** Resolved retrieval configuration (exposed so admin routes can report it). */
+  retrievalConfig: WorkspaceRetrievalConfig;
   instancePool: CodeGraphInstancePool;
   /** Per-instance LLM routing binding (proxy/byo), keyed by service_id. */
   llmBindingStore: ILlmBindingStore;
@@ -97,7 +110,25 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
   // Composite knowledge assets — a thin organisational layer over the same DB.
   // It reuses `store` for wiki lookups so binding validation shares one source of truth.
   const workspaceStore = new SqliteWorkspaceStore(db);
-  const workspaceService = new WorkspaceService({ store: workspaceStore, assetStore: store });
+  // Retrieval configuration is read once at assembly time; nothing downstream reads
+  // process.env again, so a request can never reshape ranking.
+  const retrievalConfig = resolveWorkspaceRetrievalConfig();
+  const profileStore = new SqliteRepositoryProfileStore(db);
+
+  // The profile service needs the workspace store, and the workspace service needs to
+  // notify the profile service. Declared here and assigned below so neither has to know
+  // how the other is constructed.
+  let repositoryProfileService: RepositoryProfileService | undefined;
+  const workspaceService = new WorkspaceService({
+    store: workspaceStore,
+    assetStore: store,
+    // Workspace CRUD stays ignorant of retrieval: it announces a change and the
+    // retrieval side decides what to do with it. Best-effort by contract.
+    onRepositoryChanged: ({ serviceId, repositoryId, deleted }) => {
+      if (deleted) repositoryProfileService?.remove(repositoryId);
+      else repositoryProfileService?.refreshQuietly(serviceId, repositoryId);
+    },
+  });
 
   // Per-instance LLM routing binding + resolver (proxy/byo → effective LlmConfig).
   // No binding → global LLM_MODE decides: 'custom' uses global LLM_* direct,
@@ -247,12 +278,48 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     },
   });
 
-  // Cross-project wiki search. Reuses the single-wiki engine once per bound wiki —
+  // Repository routing profiles. Page titles come from WikiService (which owns the
+  // on-disk layout) rather than the engine, so a profile refresh never has to know how a
+  // wiki is stored.
+  repositoryProfileService = new RepositoryProfileService({
+    workspaceStore,
+    assetStore: store,
+    profileStore,
+    config: retrievalConfig.profile,
+    wikiPageTitles: (serviceId, teamId, wikiId) =>
+      (wikiService.pageLs(serviceId, teamId, wikiId) ?? []).map((page) => page.title),
+  });
+
+  /**
+   * Reranker LLM binding, resolved per tenant through the SAME `llm_binding` chain wiki
+   * ingest uses — no second credential path. A tenant with no usable binding resolves to
+   * null here and the reranker keeps its deterministic ranking instead of failing search.
+   */
+  const rerankLlm = new LlmEvidenceReranker({
+    config: retrievalConfig.rerank,
+    resolveChat: (serviceId: string) => {
+      try {
+        const client = createLlmClient(resolveLlm(serviceId));
+        return (params) => client.chat(params);
+      } catch {
+        return null;
+      }
+    },
+  });
+  const rerankerFor = (serviceId: string): EvidenceReranker => rerankLlm.forService(serviceId);
+
+  // Cross-repository wiki search. Reuses the single-wiki engine once per bound wiki —
   // indexes are never merged — and resolves readiness/tenancy through `store`.
   const workspaceRetriever = new WorkspaceRetriever({
     workspaceService,
     assetStore: store,
     searchWiki: (wikiId, query, limit) => wikiMgr.search(wikiId, query, limit),
+    repositoryRetriever: new LexicalRepositoryRetriever({
+      profileStore,
+      config: retrievalConfig.routing,
+    }),
+    config: retrievalConfig,
+    rerankerFor,
   });
 
   // Restart recovery: mark interrupted tasks as failed
@@ -325,6 +392,8 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceStore,
     workspaceService,
     workspaceRetriever,
+    repositoryProfileService,
+    retrievalConfig,
     instancePool,
     llmBindingStore,
     autoSyncScheduler,

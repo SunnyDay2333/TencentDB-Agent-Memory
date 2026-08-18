@@ -150,12 +150,19 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
   // ═══════════════════ Cross-repository wiki search ═══════════════════
 
   /**
-   * One request → every wiki bound to the workspace's repositories (design §8.1).
+   * One request → routing → the wikis of the selected repositories → reranked evidence.
    *
-   * Success is returned even when nothing matched or some wikis were unavailable:
-   * an empty workspace, a workspace with no ready wiki, and a partially failing
-   * workspace all produce a well-formed body with `failures` + `stats.partial`, so a
-   * Harness can tell "no evidence" apart from "could not look".
+   * The request surface is deliberately small: `workspace_id`, `query`, `limit`, and an
+   * optional `repository_ids` to pin a subset. Everything that reshapes ranking or
+   * consumes shared capacity (concurrency, per-wiki depth, routing width, retrieval
+   * mode) is server configuration — a caller must not be able to make two identical
+   * queries rank differently. `repository_limit` / `per_wiki_limit` / `retrieval_mode` /
+   * `debug` are accepted as INTERNAL diagnostics and are always clamped to server bounds.
+   *
+   * Success is returned even when nothing matched or some wikis were unavailable: an
+   * empty workspace, a workspace with no ready wiki, and a partially failing workspace
+   * all produce a well-formed body with `failures` + `stats.partial`, so an Agent can
+   * tell "no evidence" apart from "could not look".
    */
   app.post("/wiki/search", async (c) => {
     if (!workspaceRetriever) {
@@ -184,20 +191,27 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
       repositoryIds = body.repository_ids;
     }
 
-    // limit / per_wiki_limit / concurrency are clamped server-side; an out-of-range
-    // client value is corrected rather than rejected, but never trusted as-is.
+    const retrievalMode = body.retrieval_mode;
+    if (retrievalMode !== undefined && retrievalMode !== "routed" && retrievalMode !== "exhaustive") {
+      return c.json(wrapError(400, "retrieval_mode must be 'routed' or 'exhaustive'"), 400);
+    }
+
+    // Every numeric knob is clamped server-side; an out-of-range client value is
+    // corrected rather than rejected, but never trusted as-is.
     const outcome = await workspaceRetriever.search({
       serviceId,
       workspaceId,
       query,
       repositoryIds,
       limit: typeof body.limit === "number" ? body.limit : undefined,
+      repositoryLimit: typeof body.repository_limit === "number" ? body.repository_limit : undefined,
       perWikiLimit: typeof body.per_wiki_limit === "number" ? body.per_wiki_limit : undefined,
-      concurrency: typeof body.concurrency === "number" ? body.concurrency : undefined,
+      retrievalMode,
+      debug: body.debug === true,
     });
 
     if (outcome.kind === "workspace_not_found") {
-      return c.json(wrapError(404, "repository workspace not found"), 404);
+      return c.json(wrapError(404, "workspace not found"), 404);
     }
     if (outcome.kind === "invalid_repository_ids") {
       return c.json(
@@ -245,7 +259,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
 
     const row = workspaceService.getWorkspace(serviceId, workspaceId);
-    if (!row) return c.json(wrapError(404, "repository workspace not found"), 404);
+    if (!row) return c.json(wrapError(404, "workspace not found"), 404);
 
     const repositories = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
     const wikiBindings = repositories.flatMap(
@@ -307,7 +321,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
       }
       throw err;
     }
-    if (!updated) return c.json(wrapError(404, "repository workspace not found"), 404);
+    if (!updated) return c.json(wrapError(404, "workspace not found"), 404);
     return c.json(wrapOk(toWorkspaceDetail(updated)));
   });
 
@@ -321,7 +335,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
 
     const ok = workspaceService.deleteWorkspace(serviceId, workspaceId);
-    if (!ok) return c.json(wrapError(404, "repository workspace not found"), 404);
+    if (!ok) return c.json(wrapError(404, "workspace not found"), 404);
     return c.json(wrapOk({ workspace_id: workspaceId, deleted: true }));
   });
 
@@ -393,7 +407,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
       if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is invalid"), 400);
       if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
       const workspace = workspaceService.getWorkspace(serviceId, workspaceId);
-      if (!workspace) return c.json(wrapError(404, "repository workspace not found"), 404);
+      if (!workspace) return c.json(wrapError(404, "workspace not found"), 404);
       const items = workspaceService.listWorkspaceRepositories(serviceId, workspaceId);
       return c.json(
         wrapOk({

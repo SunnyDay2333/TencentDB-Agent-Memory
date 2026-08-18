@@ -1,129 +1,203 @@
+/**
+ * WorkspaceRetriever — selective retrieval, failure isolation, evidence shape and stats.
+ *
+ * The behaviour that matters here is what the prototype got wrong:
+ *   - it opened every wiki in the workspace on every query;
+ *   - it ordered results by a "fusion score" that was not a relevance signal.
+ *
+ * So these tests assert that a routed search opens FEWER wikis than the workspace holds
+ * while still reaching the relevant one, that ordering carries an explicit
+ * `ranking_source`, and that `fusion_score` is gone from the response entirely.
+ */
+
 import { describe, it, expect, beforeEach } from "vitest";
 
-import { WorkspaceRetriever, RRF_K } from "../store/index.js";
-import type { WorkspaceSearchResponse, WikiSearchFn } from "../store/index.js";
+import { WorkspaceRetriever, type WorkspaceSearchResponse } from "./workspace-retriever.js";
+import { ExhaustiveRepositoryRetriever } from "./repository-retriever.js";
 import {
-  createHarness,
-  makeWiki,
-  seedTenRepositories,
-  SERVICE_A,
-  SERVICE_B,
-  TEAM_A,
-  type TestHarness,
-  type TenRepositoryFixture,
-} from "../store/__fixtures__/workspace.js";
-import { makeFakeWikiSearch, type FakeHit } from "../store/__fixtures__/wiki-search.js";
+  createMicroserviceWorkspace,
+  type MicroserviceWorkspace,
+} from "./__fixtures__/workspace-harness.js";
+import { ROUTING_CASES } from "./__fixtures__/microservices.js";
+import { SERVICE_A, TEAM_A, makeWiki } from "../store/__fixtures__/workspace.js";
 
-let h: TestHarness;
+let ws: MicroserviceWorkspace;
+let retriever: WorkspaceRetriever;
 
-beforeEach(() => {
-  h = createHarness();
-});
+/** Monotonic clock so latency fields are deterministic but still ordered. */
+function fakeClock() {
+  let t = 0;
+  return () => (t += 1);
+}
 
-function makeService(searchWiki: WikiSearchFn): WorkspaceRetriever {
+function build(overrides: Partial<ConstructorParameters<typeof WorkspaceRetriever>[0]> = {}) {
   return new WorkspaceRetriever({
-    workspaceService: h.service,
-    assetStore: h.assetStore,
-    searchWiki,
+    workspaceService: ws.h.service,
+    assetStore: ws.h.assetStore,
+    searchWiki: ws.searchWiki,
+    repositoryRetriever: ws.router,
+    config: ws.config,
+    now: fakeClock(),
+    ...overrides,
   });
 }
 
-/** Give every wiki in the fixture one hit, so each repository contributes evidence. */
-function hitsForFixture(fixture: TenRepositoryFixture, per = 1): Record<string, FakeHit[]> {
-  const hits: Record<string, FakeHit[]> = {};
-  for (const [repositoryId, wikiIds] of fixture.wikiIdsByRepository) {
-    for (const wikiId of wikiIds) {
-      hits[wikiId] = Array.from({ length: per }, (_, i) => ({
-        path: `wiki/concepts/chunking-${i}.md`,
-        title: `Chunking ${i}`,
-        snippet: `chunking strategy of ${repositoryId}`,
-        score: 9 - i,
-      }));
-    }
-  }
-  return hits;
-}
-
-async function ok(
-  service: WorkspaceRetriever,
-  params: Parameters<WorkspaceRetriever["search"]>[0],
-): Promise<WorkspaceSearchResponse> {
-  const outcome = await service.search(params);
+async function search(params: Record<string, unknown> = {}): Promise<WorkspaceSearchResponse> {
+  const outcome = await retriever.search({
+    serviceId: SERVICE_A,
+    workspaceId: ws.workspaceId,
+    query: "JWT token validation",
+    ...params,
+  } as Parameters<WorkspaceRetriever["search"]>[0]);
   if (outcome.kind !== "ok") throw new Error(`expected ok, got ${outcome.kind}`);
   return outcome.response;
 }
 
-describe("ten-repository acceptance", () => {
-  it("searches ten repositories in a single request", async () => {
-    const fixture = seedTenRepositories(h);
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
+beforeEach(async () => {
+  ws = await createMicroserviceWorkspace();
+  retriever = build();
+});
 
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "比较这些项目的文档切分方法",
-    });
-
-    expect(res.stats.repository_count).toBe(10);
-    expect(res.stats.wiki_binding_count).toBe(10);
-    expect(res.stats.unique_wiki_count).toBe(10);
-    expect(res.stats.searched_wiki_count).toBe(10);
-    expect(res.stats.failed_wiki_count).toBe(0);
-    expect(res.stats.partial).toBe(false);
-    expect(res.results).toHaveLength(10);
-    expect(res.groups).toHaveLength(10);
-    // One engine call per wiki — no N× re-querying.
-    expect(calls).toHaveLength(10);
-    expect(new Set(calls.map((c) => c.wikiId)).size).toBe(10);
-    // Every repository is represented.
-    expect(new Set(res.results.map((r) => r.repository_id)).size).toBe(10);
+describe("selective retrieval", () => {
+  it("opens far fewer wikis than the workspace holds", async () => {
+    const res = await search();
+    expect(res.stats.workspace_repository_count).toBe(10);
+    expect(res.stats.selected_repository_count).toBeLessThan(10);
+    expect(res.stats.searched_wiki_count).toBeLessThan(10);
+    expect(res.stats.searched_wiki_count).toBeGreaterThan(0);
   });
 
-  it("returns full evidence fields on every result", async () => {
-    const fixture = seedTenRepositories(h);
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-    });
+  it("still reaches the repository that holds the answer", async () => {
+    const res = await search();
+    const repositories = new Set(res.results.map((r) => ws.keyByRepositoryId.get(r.repository_id)));
+    expect(repositories.has("auth-service")).toBe(true);
+  });
 
-    for (const evidence of res.results) {
-      expect(evidence.repository_id).toMatch(/^repo-/);
-      expect(evidence.repository_name).toBeTruthy();
-      expect(evidence.source_type).toBe("wiki");
-      expect(evidence.asset_id).toMatch(/^wiki-/);
-      expect(evidence.title).toBeTruthy();
-      expect(evidence.location).toBe("wiki/concepts/chunking-0.md");
-      expect(evidence.snippet).toContain("chunking strategy of");
-      expect(evidence.local_rank).toBe(1);
-      expect(evidence.raw_score).toBe(9);
-      expect(evidence.fusion_score).toBeCloseTo(1 / (RRF_K + 1), 12);
-      expect(evidence.metadata).toMatchObject({
-        wiki_id: evidence.asset_id,
-        page_ref: "wiki/concepts/chunking-0.md",
-        page_type: "concept",
-      });
+  it.each(ROUTING_CASES)(
+    "returns the expected evidence for $query without a full fan-out",
+    async ({ query, expected, expectedEvidenceTitle }) => {
+      const res = await search({ query });
+      expect(res.stats.selected_repository_count).toBeLessThan(res.stats.workspace_repository_count);
+
+      const touched = res.results.map((r) => ws.keyByRepositoryId.get(r.repository_id)!);
+      // At least one ground-truth repository actually produced evidence.
+      expect(expected.some((e) => touched.includes(e)), `touched=${touched.join(",")}`).toBe(true);
+      if (expectedEvidenceTitle) {
+        expect(res.results.map((r) => r.title)).toContain(expectedEvidenceTitle);
+      }
+    },
+  );
+
+  it("uses the same code path for a small workspace — no silent fan-out shortcut", async () => {
+    // Only two repositories in scope, but routing still runs and still narrows.
+    const two = [ws.repositoryIdByKey.get("auth-service")!, ws.repositoryIdByKey.get("admin-web")!];
+    const res = await search({ repositoryIds: two, repositoryLimit: 1 });
+    expect(res.stats.retrieval_mode).toBe("routed");
+    expect(res.stats.workspace_repository_count).toBe(2);
+    expect(res.stats.selected_repository_count).toBe(1);
+    expect(ws.keyByRepositoryId.get(res.results[0].repository_id)).toBe("auth-service");
+  });
+
+  it("honours the routing top-K", async () => {
+    for (const k of [1, 2, 5]) {
+      const res = await search({ repositoryLimit: k });
+      expect(res.stats.selected_repository_count).toBeLessThanOrEqual(k);
     }
   });
 
-  it("groups results by repository with indexes into the global list", async () => {
-    const fixture = seedTenRepositories(h);
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 2) }));
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      limit: 20,
-    });
+  it("reports routing_fallback when nothing matched lexically", async () => {
+    const matched = await search();
+    expect(matched.stats.routing_fallback).toBe(false);
 
-    expect(res.results).toHaveLength(20);
-    expect(res.groups).toHaveLength(10);
-    const totalGrouped = res.groups.reduce((n, g) => n + g.result_count, 0);
-    expect(totalGrouped).toBe(res.results.length);
+    const unmatched = await search({ query: "quokka telemetry marzipan" });
+    expect(unmatched.stats.routing_fallback).toBe(true);
+    // A fallback still returns something searchable rather than a bare empty result.
+    expect(unmatched.stats.selected_repository_count).toBeGreaterThan(0);
+  });
+});
+
+describe("exhaustive baseline mode", () => {
+  it("opens every wiki when explicitly asked to", async () => {
+    const res = await search({ retrievalMode: "exhaustive" });
+    expect(res.stats.retrieval_mode).toBe("exhaustive");
+    expect(res.stats.selected_repository_count).toBe(10);
+    expect(res.stats.searched_wiki_count).toBe(10);
+  });
+
+  it("reports no repository score, because no routing ran", async () => {
+    const res = await search({ retrievalMode: "exhaustive" });
+    expect(res.results.length).toBeGreaterThan(0);
+    for (const item of res.results) expect(item.repository_score).toBeNull();
+    expect(res.stats.routing_fallback).toBe(false);
+  });
+
+  it("is never the default", async () => {
+    expect((await search()).stats.retrieval_mode).toBe("routed");
+  });
+
+  it("can be driven by injecting the exhaustive router directly", async () => {
+    retriever = build({ repositoryRetriever: new ExhaustiveRepositoryRetriever() });
+    const res = await search({ repositoryLimit: 50 });
+    expect(res.stats.selected_repository_count).toBe(10);
+  });
+});
+
+describe("evidence shape", () => {
+  it("carries repository provenance and a re-readable location on every item", async () => {
+    const res = await search();
+    expect(res.results.length).toBeGreaterThan(0);
+    for (const item of res.results) {
+      expect(item.repository_id).toMatch(/^repo-/);
+      expect(item.repository_name).toBeTruthy();
+      expect(item.source_type).toBe("wiki");
+      expect(item.asset_id).toMatch(/^wiki-/);
+      expect(item.location).toBeTruthy();
+      expect(item.snippet).toBeTruthy();
+      expect(item.metadata.wiki_id).toBe(item.asset_id);
+      expect(item.metadata.page_ref).toBe(item.location);
+    }
+  });
+
+  it("exposes the documented score fields and no fusion_score", async () => {
+    const res = await search();
+    const item = res.results[0];
+    expect(Object.keys(item).sort()).toEqual(
+      [
+        "repository_id", "repository_name", "source_type", "asset_id", "title", "location",
+        "snippet", "repository_score", "local_rank", "raw_score", "rerank_score",
+        "ranking_score", "ranking_source", "metadata",
+      ].sort(),
+    );
+    expect(item).not.toHaveProperty("fusion_score");
+    expect(JSON.stringify(res)).not.toContain("fusion_score");
+  });
+
+  it("keeps raw_score as a local diagnostic and never orders by it", async () => {
+    const res = await search({ query: "refund and order cancellation", limit: 20 });
+    // Ordering is by ranking_score, which is allowed to disagree with raw_score.
+    const rankingScores = res.results.map((r) => r.ranking_score);
+    expect([...rankingScores].sort((a, b) => b - a)).toEqual(rankingScores);
+    for (const item of res.results) expect(typeof item.raw_score === "number").toBe(true);
+  });
+
+  it("labels every item with the component that ranked it", async () => {
+    const res = await search();
+    for (const item of res.results) {
+      expect(["llm", "fallback"]).toContain(item.ranking_source);
+      // Without an LLM reranker wired, rerank_score must stay null rather than being
+      // filled in with a heuristic pretending to be a semantic score.
+      expect(item.ranking_source).toBe("fallback");
+      expect(item.rerank_score).toBeNull();
+    }
+    expect(res.stats.ranking_source).toBe("fallback");
+  });
+
+  it("groups results by repository using indexes, not copies", async () => {
+    const res = await search({ query: "refund and order cancellation", limit: 20 });
+    const covered = res.groups.flatMap((g) => g.result_indexes).sort((a, b) => a - b);
+    expect(covered).toEqual(res.results.map((_, i) => i).sort((a, b) => a - b));
     for (const group of res.groups) {
-      expect(group.result_indexes).toHaveLength(group.result_count);
+      expect(group.result_count).toBe(group.result_indexes.length);
       for (const index of group.result_indexes) {
         expect(res.results[index].repository_id).toBe(group.repository_id);
       }
@@ -131,376 +205,209 @@ describe("ten-repository acceptance", () => {
   });
 });
 
-describe("multi-wiki repositories", () => {
-  it("expands one repository into several wikis", async () => {
-    const fixture = seedTenRepositories(h);
-    const repositoryId = fixture.repositoryIds[0];
-    const extra = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "LightRAG extra");
-    h.service.bindAsset(SERVICE_A, repositoryId, "wiki", extra.wiki_id, TEAM_A);
-
-    const hits = hitsForFixture(fixture);
-    hits[extra.wiki_id] = [{ path: "wiki/sources/paper.md", title: "Paper", score: 8 }];
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(makeFakeWikiSearch({ hits, calls }));
-
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
+describe("partial failure isolation", () => {
+  it("one failing wiki does not lose the others' results", async () => {
+    const brokenKey = "auth-service";
+    const brokenWiki = ws.wikiIdByKey.get(brokenKey)!;
+    retriever = build({
+      searchWiki: (wikiId, query, limit) => {
+        if (wikiId === brokenWiki) throw new Error("index corrupted");
+        return ws.searchWiki(wikiId, query, limit);
+      },
+      // Force a wide selection so there is definitely a healthy neighbour.
+      repositoryRetriever: new ExhaustiveRepositoryRetriever(),
     });
 
-    expect(res.stats.wiki_binding_count).toBe(11);
+    const res = await search({ query: "JWT token validation", repositoryLimit: 50 });
+    expect(res.stats.partial).toBe(true);
+    expect(res.failures.some((f) => f.asset_id === brokenWiki && f.reason === "error")).toBe(true);
+    // The gateway's JWT page is still returned.
+    const titles = res.results.map((r) => r.title);
+    expect(titles).toContain("Edge JWT verification and token validation");
+    expect(res.results.every((r) => r.asset_id !== brokenWiki)).toBe(true);
+  });
+
+  it("reports a slow wiki as a timeout instead of hanging", async () => {
+    const slowWiki = ws.wikiIdByKey.get("auth-service")!;
+    ws.config.wiki.timeoutMs = 20;
+    retriever = build({
+      searchWiki: async (wikiId, query, limit) => {
+        if (wikiId === slowWiki) await new Promise((r) => setTimeout(r, 200));
+        return ws.searchWiki(wikiId, query, limit);
+      },
+      now: () => Date.now(),
+    });
+
+    const res = await search();
+    const failure = res.failures.find((f) => f.asset_id === slowWiki);
+    expect(failure?.reason).toBe("timeout");
+    expect(res.stats.partial).toBe(true);
+  });
+
+  it("reports a not-ready wiki without treating it as an error", async () => {
+    const key = "gateway";
+    const wikiId = ws.wikiIdByKey.get(key)!;
+    ws.h.assetStore.updateWikiStatus(SERVICE_A, wikiId, { status: "pending" });
+
+    const res = await search({ retrievalMode: "exhaustive" });
+    const failure = res.failures.find((f) => f.asset_id === wikiId);
+    expect(failure?.reason).toBe("not_ready");
+    expect(failure?.status).toBe("pending");
+    expect(res.results.length).toBeGreaterThan(0);
+  });
+
+  it("reports a deleted wiki as not_found and keeps searching", async () => {
+    const key = "gateway";
+    const wikiId = ws.wikiIdByKey.get(key)!;
+    ws.h.assetStore.deleteWiki(SERVICE_A, TEAM_A, wikiId);
+
+    const res = await search({ retrievalMode: "exhaustive" });
+    expect(res.failures.some((f) => f.asset_id === wikiId && f.reason === "not_found")).toBe(true);
+    expect(res.results.length).toBeGreaterThan(0);
+  });
+
+  it("counts distinct wikis, not bindings, when one wiki is shared", async () => {
+    const shared = makeWiki(ws.h.assetStore, SERVICE_A, TEAM_A, "Shared Platform Notes");
+    for (const key of ["user-service", "admin-web"]) {
+      ws.h.service.bindAsset(SERVICE_A, ws.repositoryIdByKey.get(key)!, "wiki", shared.wiki_id, TEAM_A);
+    }
+    const res = await search({ retrievalMode: "exhaustive" });
+    // 10 own wikis + 2 bindings of the shared one = 12 bindings, 11 distinct wikis.
+    expect(res.stats.wiki_binding_count).toBe(12);
     expect(res.stats.unique_wiki_count).toBe(11);
     expect(res.stats.searched_wiki_count).toBe(11);
-    expect(calls).toHaveLength(11);
-    const projectResults = res.results.filter((r) => r.repository_id === repositoryId);
-    expect(projectResults).toHaveLength(2);
-    expect(new Set(projectResults.map((r) => r.asset_id)).size).toBe(2);
-  });
-
-  it("keeps one wiki shared by two repositories as two distinct pieces of evidence", async () => {
-    const { row: workspace } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "C" });
-    const shared = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "Shared Wiki");
-    const repositoryIds: string[] = [];
-    for (const name of ["Alpha", "Beta"]) {
-      const { row } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name });
-      h.service.bindRepository(SERVICE_A, workspace.workspace_id, row.repository_id, TEAM_A);
-      h.service.bindAsset(SERVICE_A, row.repository_id, "wiki", shared.wiki_id, TEAM_A);
-      repositoryIds.push(row.repository_id);
-    }
-
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(
-      makeFakeWikiSearch({ hits: { [shared.wiki_id]: [{ path: "wiki/a.md", score: 5 }] }, calls }),
-    );
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: workspace.workspace_id,
-      query: "q",
-    });
-
-    // The index is queried once…
-    expect(calls).toHaveLength(1);
-    // …but repository attribution is preserved: two results, one per owning repository.
-    expect(res.results).toHaveLength(2);
-    expect(res.results.map((r) => r.repository_id).sort()).toEqual([...repositoryIds].sort());
-    expect(res.groups).toHaveLength(2);
-    // Two bindings, one underlying wiki, searched exactly once.
-    expect(res.stats.wiki_binding_count).toBe(2);
-    expect(res.stats.unique_wiki_count).toBe(1);
-    expect(res.stats.searched_wiki_count).toBe(1);
-  });
-});
-
-describe("repository subset filtering", () => {
-  it("searches only the requested repositories", async () => {
-    const fixture = seedTenRepositories(h);
-    const subset = [fixture.repositoryIds[2], fixture.repositoryIds[7]];
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
-
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      repositoryIds: subset,
-    });
-
-    expect(res.stats.repository_count).toBe(2);
-    expect(res.stats.wiki_binding_count).toBe(2);
-    expect(calls).toHaveLength(2);
-    expect(new Set(res.results.map((r) => r.repository_id))).toEqual(new Set(subset));
-  });
-
-  it("rejects repository_ids outside the workspace instead of quietly narrowing", async () => {
-    const fixture = seedTenRepositories(h);
-    const { row: outsider } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "Outsider" });
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
-
-    const outcome = await service.search({
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      repositoryIds: [fixture.repositoryIds[0], outsider.repository_id],
-    });
-    expect(outcome).toEqual({ kind: "invalid_repository_ids", repositoryIds: [outsider.repository_id] });
-  });
-
-  it("deduplicates repeated repository_ids", async () => {
-    const fixture = seedTenRepositories(h);
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture), calls }));
-    const res = await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      repositoryIds: [fixture.repositoryIds[0], fixture.repositoryIds[0]],
-    });
-    expect(res.stats.repository_count).toBe(1);
-    expect(calls).toHaveLength(1);
-    expect(res.results).toHaveLength(1);
   });
 });
 
 describe("empty and unavailable workspaces", () => {
-  it("returns a well-formed empty result for an empty workspace", async () => {
-    const { row } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "Empty" });
-    const service = makeService(makeFakeWikiSearch({ hits: {} }));
-
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: row.workspace_id, query: "q" });
-    expect(res.results).toEqual([]);
-    expect(res.groups).toEqual([]);
-    expect(res.failures).toEqual([]);
-    expect(res.stats).toEqual({
-      repository_count: 0,
-      wiki_binding_count: 0,
-      unique_wiki_count: 0,
-      wiki_count: 0,
-      searched_wiki_count: 0,
-      failed_wiki_count: 0,
-      attribution_failure_count: 0,
-      candidate_count: 0,
-      returned_count: 0,
-      partial: false,
+  it("returns a well-formed empty result for a workspace with no repositories", async () => {
+    const { row: empty } = ws.h.service.createWorkspace({
+      service_id: SERVICE_A,
+      team_id: TEAM_A,
+      name: "Empty Workspace",
     });
-    expect(res.workspace).toEqual({ workspace_id: row.workspace_id, name: "Empty" });
-  });
-
-  it("returns an empty result — not an error — when no wiki is ready", async () => {
-    const { row: workspace } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "C" });
-    const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
-    h.service.bindRepository(SERVICE_A, workspace.workspace_id, repository.repository_id, TEAM_A);
-    const draft = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "Draft", { ready: false });
-    h.service.bindAsset(SERVICE_A, repository.repository_id, "wiki", draft.wiki_id, TEAM_A);
-
-    const service = makeService(makeFakeWikiSearch({ hits: {} }));
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: workspace.workspace_id, query: "q" });
-
-    expect(res.results).toEqual([]);
-    expect(res.failures).toEqual([
-      { repository_id: repository.repository_id, repository_name: "P", asset_id: draft.wiki_id, reason: "not_ready", status: "draft" },
-    ]);
-    expect(res.stats.partial).toBe(true);
-    expect(res.stats.searched_wiki_count).toBe(0);
-  });
-
-  it("hides a workspace belonging to another tenant", async () => {
-    const fixture = seedTenRepositories(h);
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
-    expect(await service.search({ serviceId: SERVICE_B, workspaceId: fixture.workspaceId, query: "q" }))
-      .toEqual({ kind: "workspace_not_found" });
-  });
-});
-
-describe("partial failure", () => {
-  it("keeps other repositories' results when one wiki throws", async () => {
-    const fixture = seedTenRepositories(h);
-    const brokenRepository = fixture.repositoryIds[3];
-    const brokenWiki = fixture.wikiIdsByRepository.get(brokenRepository)![0];
-    const service = makeService(
-      makeFakeWikiSearch({
-        hits: hitsForFixture(fixture),
-        errors: { [brokenWiki]: "index.db is corrupt" },
-      }),
-    );
-
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking" });
-
-    expect(res.results).toHaveLength(9);
-    expect(res.results.some((r) => r.repository_id === brokenRepository)).toBe(false);
-    expect(res.failures).toEqual([
-      expect.objectContaining({ repository_id: brokenRepository, asset_id: brokenWiki, reason: "error", message: "index.db is corrupt" }),
-    ]);
-    expect(res.stats).toMatchObject({
-      wiki_binding_count: 10,
-      unique_wiki_count: 10,
-      searched_wiki_count: 9,
-      failed_wiki_count: 1,
-      attribution_failure_count: 1,
-      returned_count: 9,
-      partial: true,
-    });
-  });
-
-  it("reports a wiki that was deleted after binding as not_found", async () => {
-    const fixture = seedTenRepositories(h);
-    const repositoryId = fixture.repositoryIds[0];
-    const wikiId = fixture.wikiIdsByRepository.get(repositoryId)![0];
-    h.assetStore.deleteWiki(SERVICE_A, TEAM_A, wikiId);
-
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture) }));
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking" });
-
-    expect(res.failures).toEqual([
-      expect.objectContaining({ repository_id: repositoryId, asset_id: wikiId, reason: "not_found" }),
-    ]);
-    expect(res.results).toHaveLength(9);
-    expect(res.stats.partial).toBe(true);
-  });
-
-  it("reports a shared broken wiki once per owning repository", async () => {
-    const { row: workspace } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "C" });
-    const shared = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "Shared");
-    for (const name of ["Alpha", "Beta"]) {
-      const { row } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name });
-      h.service.bindRepository(SERVICE_A, workspace.workspace_id, row.repository_id, TEAM_A);
-      h.service.bindAsset(SERVICE_A, row.repository_id, "wiki", shared.wiki_id, TEAM_A);
-    }
-
-    const service = makeService(makeFakeWikiSearch({ hits: {}, errors: { [shared.wiki_id]: "boom" } }));
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: workspace.workspace_id, query: "q" });
-
-    // Attribution is per (repository, wiki) so both repositories know they lost evidence…
-    expect(res.failures).toHaveLength(2);
-    expect(res.failures.every((f) => f.reason === "error")).toBe(true);
-    expect(res.stats.attribution_failure_count).toBe(2);
-    // …but the wiki itself failed once, and is counted once.
-    expect(res.stats.failed_wiki_count).toBe(1);
-    expect(res.stats.unique_wiki_count).toBe(1);
-    expect(res.stats.wiki_binding_count).toBe(2);
-  });
-
-  it("truncates a very long engine error message", async () => {
-    const fixture = seedTenRepositories(h);
-    const wikiId = fixture.wikiIdsByRepository.get(fixture.repositoryIds[0])![0];
-    const service = makeService(makeFakeWikiSearch({ hits: {}, errors: { [wikiId]: "x".repeat(2000) } }));
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "q" });
-    expect(res.failures[0].message!.length).toBe(500);
-  });
-});
-
-describe("ranking and determinism", () => {
-  it("orders by RRF rank, never by raw BM25 magnitude", async () => {
-    const { row: workspace } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "C" });
-    const wikis: string[] = [];
-    for (const name of ["Alpha", "Beta"]) {
-      const { row } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name });
-      h.service.bindRepository(SERVICE_A, workspace.workspace_id, row.repository_id, TEAM_A);
-      const wiki = makeWiki(h.assetStore, SERVICE_A, TEAM_A, `${name} wiki`);
-      h.service.bindAsset(SERVICE_A, row.repository_id, "wiki", wiki.wiki_id, TEAM_A);
-      wikis.push(wiki.wiki_id);
-    }
-
-    // Beta's rank-1 hit has a far SMALLER raw score than Alpha's rank-2 hit.
-    // Rank fusion must still place both rank-1 hits above both rank-2 hits.
-    const service = makeService(
-      makeFakeWikiSearch({
-        hits: {
-          [wikis[0]]: [
-            { path: "a1.md", score: 900 },
-            { path: "a2.md", score: 800 },
-          ],
-          [wikis[1]]: [
-            { path: "b1.md", score: 0.4 },
-            { path: "b2.md", score: 0.2 },
-          ],
-        },
-      }),
-    );
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: workspace.workspace_id, query: "q" });
-
-    expect(res.results.map((r) => r.location)).toEqual(["a1.md", "b1.md", "a2.md", "b2.md"]);
-    expect(res.results[0].raw_score).toBe(900);
-    expect(res.results[1].raw_score).toBe(0.4);
-    expect(res.results[0].fusion_score).toBe(res.results[1].fusion_score);
-    expect(res.results[0].local_rank).toBe(1);
-    expect(res.results[1].local_rank).toBe(1);
-  });
-
-  it("produces the same ordering across repeated identical requests", async () => {
-    const fixture = seedTenRepositories(h);
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 3), async: true }));
-    const params = { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking", limit: 30 };
-
-    const first = (await ok(service, params)).results.map((r) => `${r.repository_id}|${r.asset_id}|${r.location}`);
-    for (let i = 0; i < 5; i++) {
-      const again = (await ok(service, params)).results.map((r) => `${r.repository_id}|${r.asset_id}|${r.location}`);
-      expect(again).toEqual(first);
-    }
-  });
-
-  it("deduplicates a duplicate candidate emitted by one engine", async () => {
-    const { row: workspace } = h.service.createWorkspace({ service_id: SERVICE_A, team_id: TEAM_A, name: "C" });
-    const { row: repository } = h.service.createRepository({ service_id: SERVICE_A, team_id: TEAM_A, name: "P" });
-    h.service.bindRepository(SERVICE_A, workspace.workspace_id, repository.repository_id, TEAM_A);
-    const wiki = makeWiki(h.assetStore, SERVICE_A, TEAM_A, "W");
-    h.service.bindAsset(SERVICE_A, repository.repository_id, "wiki", wiki.wiki_id, TEAM_A);
-
-    const service = makeService(
-      makeFakeWikiSearch({
-        hits: {
-          [wiki.wiki_id]: [
-            { path: "dup.md", score: 5 },
-            { path: "dup.md", score: 4 },
-            { path: "other.md", score: 3 },
-          ],
-        },
-      }),
-    );
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: workspace.workspace_id, query: "q" });
-
-    expect(res.results.map((r) => r.location)).toEqual(["dup.md", "other.md"]);
-    // Representative keeps the better rank; the duplicate still contributes to the score.
-    expect(res.results[0].local_rank).toBe(1);
-    expect(res.results[0].fusion_score).toBeCloseTo(1 / (RRF_K + 1) + 1 / (RRF_K + 2), 12);
-  });
-});
-
-describe("server-side limits", () => {
-  it("clamps limit, per_wiki_limit and concurrency to safe bounds", async () => {
-    const fixture = seedTenRepositories(h);
-    const calls: Array<{ wikiId: string; query: string; limit: number }> = [];
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 5), calls }));
-
-    const res = await ok(service, {
+    const outcome = await retriever.search({
       serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      limit: 100000,
-      perWikiLimit: 99999,
-      concurrency: 9999,
+      workspaceId: empty.workspace_id,
+      query: "anything",
     });
-    // per_wiki_limit clamped to 50 (fixture only has 5 hits each).
-    expect(calls.every((c) => c.limit === 50)).toBe(true);
-    // Global limit clamped to 200; only 50 candidates exist.
-    expect(res.results).toHaveLength(50);
+    if (outcome.kind !== "ok") throw new Error(outcome.kind);
+    expect(outcome.response.workspace).toEqual({
+      workspace_id: empty.workspace_id,
+      name: "Empty Workspace",
+    });
+    expect(outcome.response.results).toEqual([]);
+    expect(outcome.response.failures).toEqual([]);
+    expect(outcome.response.stats.workspace_repository_count).toBe(0);
+    expect(outcome.response.stats.partial).toBe(false);
   });
 
-  it("applies the default global limit and truncates the fused list", async () => {
-    const fixture = seedTenRepositories(h);
-    const service = makeService(makeFakeWikiSearch({ hits: hitsForFixture(fixture, 5) }));
-    const res = await ok(service, { serviceId: SERVICE_A, workspaceId: fixture.workspaceId, query: "chunking" });
-
-    expect(res.stats.candidate_count).toBe(50);
-    expect(res.stats.returned_count).toBe(20);
-    expect(res.results).toHaveLength(20);
+  it("404s an unknown workspace, and a workspace from another tenant identically", async () => {
+    expect(
+      (await retriever.search({ serviceId: SERVICE_A, workspaceId: "ws-00000000", query: "x" })).kind,
+    ).toBe("workspace_not_found");
+    expect(
+      (await retriever.search({ serviceId: "mem-other", workspaceId: ws.workspaceId, query: "x" })).kind,
+    ).toBe("workspace_not_found");
   });
 
-  it("never runs more wiki queries at once than the concurrency bound", async () => {
-    const fixture = seedTenRepositories(h);
-    let inFlight = 0;
-    let peak = 0;
-    const service = makeService(
-      makeFakeWikiSearch({
-        hits: hitsForFixture(fixture),
-        async: true,
-        onEnter: () => {
-          inFlight++;
-          peak = Math.max(peak, inFlight);
-        },
-        onExit: () => {
-          inFlight--;
+  it("rejects repository_ids that are not members instead of silently searching fewer", async () => {
+    const outcome = await retriever.search({
+      serviceId: SERVICE_A,
+      workspaceId: ws.workspaceId,
+      query: "x",
+      repositoryIds: [ws.repositoryIdByKey.get("gateway")!, "repo-00000000"],
+    });
+    expect(outcome).toEqual({ kind: "invalid_repository_ids", repositoryIds: ["repo-00000000"] });
+  });
+});
+
+describe("stats and diagnostics", () => {
+  it("reports every documented counter", async () => {
+    const res = await search();
+    expect(Object.keys(res.stats).sort()).toEqual(
+      [
+        "workspace_repository_count", "repository_candidate_count", "selected_repository_count",
+        "wiki_binding_count", "unique_wiki_count", "searched_wiki_count", "failed_wiki_count",
+        "attribution_failure_count", "candidate_count", "reranked_candidate_count",
+        "returned_count", "partial", "routing_fallback", "retrieval_mode", "ranking_source",
+        "routing_latency_ms", "retrieval_latency_ms", "rerank_latency_ms", "total_latency_ms",
+      ].sort(),
+    );
+  });
+
+  it("reports latencies for each stage", async () => {
+    const res = await search();
+    for (const key of [
+      "routing_latency_ms",
+      "retrieval_latency_ms",
+      "rerank_latency_ms",
+      "total_latency_ms",
+    ] as const) {
+      expect(typeof res.stats[key]).toBe("number");
+      expect(res.stats[key]).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("omits debug detail unless it is asked for", async () => {
+    expect((await search()).debug).toBeUndefined();
+
+    const withDebug = await search({ debug: true });
+    expect(withDebug.debug?.selected_repositories.length).toBe(
+      withDebug.stats.selected_repository_count,
+    );
+    const first = withDebug.debug!.selected_repositories[0];
+    expect(first.repository_id).toMatch(/^repo-/);
+    expect(first.routing_score).toBeGreaterThan(0);
+    expect(first.matched_fields?.length).toBeGreaterThan(0);
+  });
+
+  it("clamps a caller's limit to the server ceiling", async () => {
+    const res = await search({ query: "refund and order cancellation", limit: 100_000 });
+    expect(res.results.length).toBeLessThanOrEqual(ws.config.wiki.maxLimit);
+    expect(res.stats.returned_count).toBe(res.results.length);
+  });
+
+  it("caps returned evidence at the requested limit", async () => {
+    const res = await search({ query: "refund and order cancellation", limit: 2 });
+    expect(res.results).toHaveLength(2);
+    expect(res.stats.returned_count).toBe(2);
+    expect(res.stats.candidate_count).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("reranker integration", () => {
+  it("delegates the final ordering to the injected reranker", async () => {
+    let seen = 0;
+    retriever = build({
+      rerankerFor: () => ({
+        rerank: async ({ candidates, limit }) => {
+          seen = candidates.length;
+          // Reverse the incoming order so the delegation is observable in the output.
+          return [...candidates]
+            .reverse()
+            .slice(0, limit)
+            .map((c) => ({ ...c, ranking_score: 1, ranking_source: "fallback" as const }));
         },
       }),
-    );
-
-    await ok(service, {
-      serviceId: SERVICE_A,
-      workspaceId: fixture.workspaceId,
-      query: "chunking",
-      concurrency: 3,
     });
-    expect(peak).toBeLessThanOrEqual(3);
-    expect(peak).toBeGreaterThan(1);
+    const res = await search({ query: "refund and order cancellation", limit: 20 });
+    expect(seen).toBe(res.stats.candidate_count);
+    expect(res.results.length).toBeGreaterThan(0);
+  });
+
+  it("does not call the reranker when there are no candidates", async () => {
+    let called = false;
+    retriever = build({
+      rerankerFor: () => ({
+        rerank: async () => {
+          called = true;
+          return [];
+        },
+      }),
+    });
+    const res = await search({ query: "quokka telemetry marzipan" });
+    expect(res.results).toEqual([]);
+    expect(called).toBe(false);
   });
 });
