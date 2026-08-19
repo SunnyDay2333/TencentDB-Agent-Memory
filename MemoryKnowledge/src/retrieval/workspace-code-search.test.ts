@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 
-import { WorkspaceCodeSearchService } from "./workspace-code-search.js";
+import { WorkspaceCodeSearchService, looksLikeIdentifier, identifierToRoutingQuery } from "./workspace-code-search.js";
 import { LexicalRepositoryRetriever } from "./repository-retriever.js";
 import { SqliteRepositoryProfileStore } from "./repository-profile-store.js";
 import { RepositoryProfileService } from "./repository-profile-service.js";
@@ -557,5 +557,50 @@ describe("code hit ranking", () => {
     expect(first.symbol_type).toBe("function");
     // The test binding is still returned — a preference, never a filter.
     expect(res.results.map((r) => (r.metadata as CodeEvidenceMetadata).file)).toContain("test/jwt.test.js");
+  });
+});
+
+describe("identifier routing", () => {
+  /**
+   * Repository profiles are topical, so a bare identifier matches nothing and routing
+   * falls back. Measured live: `LRUCache` and `createCommand` both fell back and missed
+   * their repository, while "LRU Cache" / "create Command" routed correctly.
+   */
+  it("recognises identifiers but leaves phrases alone", () => {
+    for (const id of ["LRUCache", "createCommand", "reserve_inventory", "validateJwtToken", "AuthService.login"]) {
+      expect(looksLikeIdentifier(id), id).toBe(true);
+    }
+    for (const phrase of ["lru cache eviction", "JWT token validation", "", "  ", "how does login work"]) {
+      expect(looksLikeIdentifier(phrase), JSON.stringify(phrase)).toBe(false);
+    }
+  });
+
+  it("expands an identifier into its words, keeping the original first", () => {
+    expect(identifierToRoutingQuery("LRUCache")).toBe("LRUCache LRU Cache");
+    expect(identifierToRoutingQuery("reserve_inventory")).toBe("reserve_inventory reserve inventory");
+    // Nothing to split — do not pad the query with itself.
+    expect(identifierToRoutingQuery("cache")).toBe("cache");
+  });
+
+  it("routes a bare identifier to the repository whose profile mentions its words", async () => {
+    const { row: repo } = h.service.createRepository({
+      service_id: SERVICE_A, team_id: TEAM_A, name: "cache-service",
+      description: "least recently used in-memory cache with eviction", tags: ["cache", "lru"],
+    });
+    h.service.bindRepository(SERVICE_A, workspaceId, repo.repository_id, TEAM_A, 80);
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "cache-service");
+    h.service.bindAsset(SERVICE_A, repo.repository_id, "code_graph", cg.code_graph_id, TEAM_A);
+    graphByCodeGraphId.set(cg.code_graph_id, makeFakeCodeGraph([{ name: "LRUCache", kind: "class", file: "src/index.ts", line: 10 }]));
+    // Register it so `build()` builds its routing profile, as production does on create.
+    repositoryIdByName.set("cache-service", repo.repository_id);
+    nameByRepositoryId.set(repo.repository_id, "cache-service");
+    service = await build();
+
+    // `LRUCache` appears in no profile; only its split words do — without the expansion
+    // this routes to the deterministic fallback and misses the repository entirely.
+    const res = await search({ query: "LRUCache", repositoryLimit: 1 });
+    expect(res.stats.routing_fallback).toBe(false);
+    expect(nameByRepositoryId.get(res.results[0].repository_id)).toBe("cache-service");
+    expect(res.results.some((r) => (r.metadata as CodeEvidenceMetadata).symbol === "LRUCache")).toBe(true);
   });
 });

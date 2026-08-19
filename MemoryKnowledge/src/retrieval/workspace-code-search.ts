@@ -36,6 +36,17 @@ import {
 } from "./workspace-routing.js";
 
 /**
+ * True when the query is a single identifier rather than a phrase — `LRUCache`,
+ * `createCommand`, `reserve_inventory`. Multi-word input is already routable as prose and
+ * must be left alone, or its own words get duplicated into the routing query.
+ */
+export function looksLikeIdentifier(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  return /^[A-Za-z_$][A-Za-z0-9_$.:]*$/.test(trimmed);
+}
+
+/**
  * Turn an identifier into words a topical router can match.
  *
  *   `initiateOrderRefund` → "initiateOrderRefund initiate Order Refund"
@@ -187,13 +198,21 @@ export class WorkspaceCodeSearchService {
       this.config.routing.maxCandidates,
     );
     const mode: RetrievalMode = params.retrievalMode ?? this.config.defaultMode;
-    // Relations carry no text except the symbol, so routing has to work from the symbol.
-    // A bare identifier is a poor routing key — repository profiles are topical (name,
-    // description, tags, wiki titles), and nothing is called `initiateOrderRefund` in
-    // them — so the identifier is split into the words it is made of before routing.
-    // The symbol lookup itself still uses the exact name.
-    const routingQuery =
-      operation === "search" ? params.query : identifierToRoutingQuery(symbol ?? params.query);
+    /**
+     * Repository profiles are TOPICAL — name, description, tags, wiki titles. Nothing in
+     * them is called `LRUCache`, so a bare identifier matches no profile and routing
+     * degrades to the deterministic fallback: measured live, `LRUCache` and
+     * `createCommand` both fell back and missed their repository, while the split forms
+     * "LRU Cache" and "create Command" routed correctly first try.
+     *
+     * So any single-identifier query — whichever operation asked — is expanded into its
+     * words for ROUTING only. Phrases are left untouched, and the symbol lookup always
+     * uses the exact name the caller gave.
+     */
+    const routingSubject = operation === "search" ? params.query : (symbol ?? params.query);
+    const routingQuery = looksLikeIdentifier(routingSubject)
+      ? identifierToRoutingQuery(routingSubject)
+      : routingSubject;
 
     // ── 1. Route. Identical call to the wiki path: one router, one ranking. ──
     const routed = await routeWorkspace(
