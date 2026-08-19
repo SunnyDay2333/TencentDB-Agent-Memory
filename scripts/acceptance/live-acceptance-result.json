@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-08-19T08:34:07.772Z",
+  "generated_at": "2026-08-19T14:30:58.026Z",
   "panel_base_url": "http://127.0.0.1:8125/api/v1/knowledge",
   "knowledge_base_url": "http://127.0.0.1:8424/v3",
   "workspace_id": "ws-e8gsexlc",
@@ -15,10 +15,10 @@
     "routing_fallback_rate": 0,
     "partial_failure_rate": 0,
     "llm_rerank_rate": 1,
-    "mean_routing_latency_ms": 0.6666666666666666,
-    "mean_retrieval_latency_ms": 2.6666666666666665,
-    "mean_rerank_latency_ms": 3874.5,
-    "mean_total_latency_ms": 3882.1666666666665
+    "mean_routing_latency_ms": 1,
+    "mean_retrieval_latency_ms": 3,
+    "mean_rerank_latency_ms": 7078.166666666667,
+    "mean_total_latency_ms": 7085.833333333333
   },
   "per_query": [
     {
@@ -46,10 +46,10 @@
       "routing_fallback": false,
       "partial": false,
       "ranking_source": "llm",
-      "routing_latency_ms": 0,
-      "retrieval_latency_ms": 3,
-      "rerank_latency_ms": 4572,
-      "total_latency_ms": 4579
+      "routing_latency_ms": 1,
+      "retrieval_latency_ms": 4,
+      "rerank_latency_ms": 6238,
+      "total_latency_ms": 6245
     },
     {
       "query": "refund processing after order cancellation",
@@ -78,8 +78,8 @@
       "ranking_source": "llm",
       "routing_latency_ms": 1,
       "retrieval_latency_ms": 3,
-      "rerank_latency_ms": 4016,
-      "total_latency_ms": 4023
+      "rerank_latency_ms": 11505,
+      "total_latency_ms": 11515
     },
     {
       "query": "inventory reservation ledger",
@@ -105,9 +105,9 @@
       "partial": false,
       "ranking_source": "llm",
       "routing_latency_ms": 1,
-      "retrieval_latency_ms": 2,
-      "rerank_latency_ms": 3538,
-      "total_latency_ms": 3550
+      "retrieval_latency_ms": 3,
+      "rerank_latency_ms": 5369,
+      "total_latency_ms": 5378
     },
     {
       "query": "email notification delivery",
@@ -134,8 +134,8 @@
       "ranking_source": "llm",
       "routing_latency_ms": 1,
       "retrieval_latency_ms": 2,
-      "rerank_latency_ms": 1925,
-      "total_latency_ms": 1931
+      "rerank_latency_ms": 3008,
+      "total_latency_ms": 3014
     },
     {
       "query": "ranking model serving",
@@ -162,8 +162,8 @@
       "ranking_source": "llm",
       "routing_latency_ms": 1,
       "retrieval_latency_ms": 2,
-      "rerank_latency_ms": 2327,
-      "total_latency_ms": 2334
+      "rerank_latency_ms": 1906,
+      "total_latency_ms": 1911
     },
     {
       "query": "canary rollout and rollback",
@@ -190,10 +190,10 @@
       "routing_fallback": false,
       "partial": false,
       "ranking_source": "llm",
-      "routing_latency_ms": 0,
+      "routing_latency_ms": 1,
       "retrieval_latency_ms": 4,
-      "rerank_latency_ms": 6869,
-      "total_latency_ms": 6876
+      "rerank_latency_ms": 14443,
+      "total_latency_ms": 14452
     }
   ],
   "stability": {
