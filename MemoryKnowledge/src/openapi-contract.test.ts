@@ -41,6 +41,9 @@ const WORKSPACE_PATHS = [
   "/workspace/asset/bind",
   "/workspace/asset/unbind",
   "/workspace/wiki/search",
+  "/workspace/code/search",
+  "/workspace/code/callers",
+  "/workspace/code/callees",
 ];
 
 describe("openapi.yaml documents the cross-repository surface", () => {
@@ -50,7 +53,7 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(doc.paths["/code-graph/search"]).toBeDefined();
   });
 
-  it("documents all 16 workspace endpoints as POST", () => {
+  it("documents all 19 workspace endpoints as POST", () => {
     for (const path of WORKSPACE_PATHS) {
       expect(doc.paths[path], `missing ${path}`).toBeDefined();
       expect(doc.paths[path].post, `${path} should be POST`).toBeDefined();
@@ -188,9 +191,28 @@ describe("openapi.yaml documents the cross-repository surface", () => {
   });
 
   it("never presents cross-repository CodeGraph reasoning as available", () => {
+    // A naive substring test would flag the DENIALS as claims, so check for affirmative
+    // phrasing instead: the spec may say a capability does not exist, never that it does.
     const spec = JSON.stringify(doc);
-    for (const claim of ["cross-repository call graph", "cross-repository impact", "GraphRAG"]) {
-      expect(spec.toLowerCase()).not.toContain(claim.toLowerCase());
+    for (const claim of [
+      "supports cross-repository call",
+      "performs cross-repository",
+      "cross-repository impact analysis",
+      "cross-repository dependency",
+      "GraphRAG",
+    ]) {
+      expect(spec.toLowerCase(), claim).not.toContain(claim.toLowerCase());
     }
+  });
+
+  it("states the repository-local boundary on every code endpoint", () => {
+    for (const path of ["/workspace/code/search", "/workspace/code/callers", "/workspace/code/callees"]) {
+      const op = doc.paths[path].post as { description: string };
+      expect(op.description, path).toMatch(/repository-local|does not perform cross-repository|never (form|stitched)/i);
+    }
+    // And the guarantee is a payload field, not only prose.
+    const scope = doc.components.schemas.CodeEvidenceMetadata.properties.scope;
+    expect(scope.enum).toEqual(["repository"]);
+    expect(scope.description).toMatch(/never joins graphs/i);
   });
 });

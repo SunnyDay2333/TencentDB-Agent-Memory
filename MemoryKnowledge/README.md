@@ -263,9 +263,61 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
 `search_wikis` 只接受 `query` / `repository_ids` / `limit`——检索基础设施参数不对 Agent 开放。
 跨仓库问题应当**一次** `search_wikis`，而不是循环调用十次单 Wiki `wiki_search`。
 
-> **本阶段没有做的事**：Repository 可以绑定 CodeGraph，数据模型与接口已经打通，但**跨仓库的代码
-> 推理（跨仓调用图、跨仓影响面、包依赖推断、图路由）尚未实现**，也没有任何 Agent 工具声称提供它。
-> 需要查代码时仍然使用对应仓库自己的 code-graph 资源。
+### 跨仓库代码检索（Phase 2A）
+
+Wiki 之外，Workspace 现在也能跨仓库检索**代码符号**，走的是同一条路由：
+
+```text
+query
+  → RepositoryRetriever          ← 与 Wiki 检索**同一个**组件，同一套排序
+  → Top-K Repositories
+  → 解析这些仓库绑定的 CodeGraph
+  → 并行单图查询（复用已有 CodeGraph engine）
+  → Evidence 归一化
+  → Top-N Evidence
+```
+
+```text
+/v3/workspace/code/search     # 符号检索
+/v3/workspace/code/callers    # 谁调用了某符号（逐仓库）
+/v3/workspace/code/callees    # 某符号调用了谁（逐仓库）
+```
+
+对应 Agent 工具：`search_code` / `code_callers` / `code_callees`。
+
+每条证据 `source_type = "code_graph"`，metadata 带 `symbol` / `symbol_type` / `file` /
+`line` / `signature` / `code_graph_id`，`location` 形如 `src/auth.ts#validateJwtToken:4-8`，
+可直接定位到定义。Wiki 与代码共用同一个 `KnowledgeEvidence` 信封、同一个 reranker、同一套 stats。
+
+> **本阶段做到哪一步**：它把**多个独立图的查询结果拼在一起**，而**不是把图连起来**。
+> `callers` / `callees` 一律在**单个仓库自己的图内**解析后再汇总：两个仓库都有 `UserService`
+> 会产生两条各自归属的结果，**不会**被拼成一条跨仓调用链——那条边在数据里根本不存在。
+> 每条证据的 `metadata.scope` 恒为 `"repository"`，把这个保证写进 payload 而不只写在文档里。
+>
+> **尚未实现**：跨仓库调用图 / 跨仓影响面传播 / HTTP·RPC·gRPC 关系推断 / 包依赖图 /
+> 事件订阅关系 / GraphRAG。`impact` 本阶段**不对外暴露**：底层 `getImpactRadius` 返回的
+> node 映射为空，要产出诚实的证据还需额外解析；而「repository-local impact」这个说法
+> 很容易被 Agent 读成跨仓影响面。宁可少一个工具，也不要一个会被误解的工具。
+
+**代码检索的两个实现细节**（都来自真实索引上的验证）：
+
+1. 图是按**符号名**匹配的，所以"inventory reservation"这样的自然语言短语找不到
+   `reserveInventory`。检索会同时搜整个短语和其中每个有意义的词，再按 node id 合并去重，
+   整句命中排在前面——否则一个能用的问句会返回空。
+2. `callers` / `callees` 只带得出一个符号名，而 Profile 是**主题性**的（仓库名 / 描述 /
+   标签 / Wiki 标题），没有哪条写着 `initiateOrderRefund`。因此路由时会把标识符拆成词
+   （`initiate` `Order` `Refund`），符号查找本身仍用精确名字。
+
+### 代码检索服务端配置
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `KNOWLEDGE_WORKSPACE_CODE_CONCURRENCY` | `4` | 并行查询的 CodeGraph 数 |
+| `KNOWLEDGE_WORKSPACE_CODE_TIMEOUT_MS` | `15000` | 单图查询超时（超时记入 `failures[]`） |
+| `KNOWLEDGE_WORKSPACE_CODE_PER_GRAPH_LIMIT` | `10` | 每个图取多少候选 |
+| `KNOWLEDGE_WORKSPACE_CODE_RESULT_LIMIT` | `20` | 默认返回条数 |
+| `KNOWLEDGE_WORKSPACE_CODE_MAX_RESULT_LIMIT` | `200` | 客户端 limit 的上限 |
+| `KNOWLEDGE_WORKSPACE_CODE_RERANK_ENABLED` | `false` | 代码候选是否走 LLM 重排。默认关闭：符号命中的可判断文本（名字 + 签名）远少于 Wiki 段落，而候选数通常更多，图自身的排序已经够用；需要时由运维显式打开 |
 
 ### 已验证到什么程度
 

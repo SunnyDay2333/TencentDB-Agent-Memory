@@ -1304,6 +1304,105 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /workspace/code/search:
+    post:
+      tags: [Workspace]
+      summary: Search code symbols across a workspace's repositories (server-routed)
+      description: |
+        Symbol search across the repositories most relevant to the query, using each
+        repository's already-bound CodeGraph.
+
+        ```
+        query → RepositoryRetriever → Top-K repositories → their bound CodeGraphs
+              → parallel symbol search → evidence normalisation → Top-N
+        ```
+
+        Routing is the SAME component the wiki search uses, so one question selects the
+        same repositories whichever modality asks it.
+
+        **This endpoint does not perform cross-repository code analysis.** It runs an
+        existing single-graph query against several graphs and concatenates the answers;
+        it never joins graphs. There is no cross-repository call graph, impact propagation
+        or dependency inference in this phase.
+
+        Evidence carries `source_type: "code_graph"` and a metadata payload with the
+        symbol, its kind, file, line range and signature, plus `scope: "repository"`.
+      operationId: searchWorkspaceCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceCodeSearchRequest'
+      responses:
+        '200':
+          description: Success (including empty and partial-failure results)
+        '400':
+          description: Missing query, bad id namespace, or unknown retrieval_mode
+        '404':
+          description: Workspace not found
+        '503':
+          description: Code retrieval is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/code/callers:
+    post:
+      tags: [Workspace]
+      summary: Find callers of a symbol, resolved per repository
+      description: |
+        Resolves `symbol` inside each selected repository's own graph and returns who
+        calls it **within that repository**, aggregated across repositories.
+
+        **Results never form a cross-repository call chain.** Two repositories that both
+        define `UserService` produce two separate, separately-attributed answers. Every
+        evidence item states this via `metadata.scope = "repository"`. A repository that
+        does not define the symbol simply contributes nothing and is not a failure.
+      operationId: workspaceCodeCallers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceCodeRelationRequest'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Missing symbol or bad id namespace
+        '404':
+          description: Workspace not found
+        '503':
+          description: Code retrieval is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/code/callees:
+    post:
+      tags: [Workspace]
+      summary: Find what a symbol calls, resolved per repository
+      description: |
+        The mirror of `code/callers`, with the same repository-local guarantee: relations
+        are resolved inside one graph and never stitched across repositories.
+      operationId: workspaceCodeCallees
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceCodeRelationRequest'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Missing symbol or bad id namespace
+        '404':
+          description: Workspace not found
+        '503':
+          description: Code retrieval is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
   /workspace/wiki/search:
     post:
       tags: [Workspace]
@@ -1737,6 +1836,144 @@ components:
           type: boolean
           default: false
           description: Attach `debug.selected_repositories` to the response.
+
+    WorkspaceCodeSearchRequest:
+      type: object
+      required: [workspace_id, query]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        query:
+          type: string
+          maxLength: 2000
+          description: >-
+            Symbol name or keywords. The whole phrase and each significant term are
+            searched, because a graph matches symbol names — "inventory reservation"
+            would otherwise never reach `reserveInventory`.
+        repository_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            pattern: "^repo-[0-9a-z]{8}$"
+          description: Optional subset; every entry must belong to the workspace.
+        limit:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 200
+        repository_limit:
+          type: integer
+          description: INTERNAL/DEBUG. Routing Top-K override, clamped to server config.
+        per_graph_limit:
+          type: integer
+          description: INTERNAL/DEBUG. Candidates taken from each graph, clamped.
+        retrieval_mode:
+          type: string
+          enum: [routed, exhaustive]
+          default: routed
+          description: INTERNAL/DEBUG. `exhaustive` opens every bound graph; benchmark baseline only.
+        debug:
+          type: boolean
+          default: false
+          description: Attach `debug.selected_repositories` (with their code_graph_ids).
+
+    WorkspaceCodeRelationRequest:
+      type: object
+      required: [workspace_id, symbol]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        symbol:
+          type: string
+          maxLength: 200
+          description: >-
+            Exact symbol name. Routing splits the identifier into words to find the right
+            repositories; the lookup itself uses the exact name.
+        repository_ids:
+          type: array
+          items:
+            type: string
+            pattern: "^repo-[0-9a-z]{8}$"
+        limit:
+          type: integer
+          default: 20
+        debug:
+          type: boolean
+          default: false
+
+    WorkspaceCodeSearchStats:
+      type: object
+      properties:
+        workspace_repository_count: { type: integer }
+        repository_candidate_count: { type: integer }
+        selected_repository_count:
+          type: integer
+          description: Repositories actually opened — normally far fewer than the workspace holds.
+        code_graph_binding_count:
+          type: integer
+          description: Repository↔CodeGraph binding rows inside the SELECTED repositories.
+        unique_code_graph_count:
+          type: integer
+          description: Distinct graphs behind those bindings.
+        searched_code_graph_count:
+          type: integer
+          description: Distinct graphs queried — a graph shared by N repositories counts once.
+        failed_code_graph_count: { type: integer }
+        attribution_failure_count:
+          type: integer
+          description: "`failures[]` length: one entry per (repository, graph)."
+        candidate_count: { type: integer }
+        reranked_candidate_count: { type: integer }
+        returned_count: { type: integer }
+        partial: { type: boolean }
+        routing_fallback: { type: boolean }
+        retrieval_mode:
+          type: string
+          enum: [routed, exhaustive]
+        ranking_source:
+          type: string
+          enum: [llm, fallback]
+        operation:
+          type: string
+          enum: [search, callers, callees]
+        routing_latency_ms: { type: integer }
+        code_retrieval_latency_ms: { type: integer }
+        rerank_latency_ms: { type: integer }
+        total_latency_ms: { type: integer }
+
+    CodeEvidenceMetadata:
+      type: object
+      description: The `metadata` payload on evidence whose `source_type` is `code_graph`.
+      properties:
+        code_graph_id: { type: string }
+        symbol: { type: string }
+        symbol_type:
+          type: string
+          description: "`function` | `method` | `class` | `interface` | … as the language produced."
+        qualified_name: { type: string }
+        file: { type: string }
+        line: { type: integer }
+        end_line: { type: integer }
+        language: { type: string }
+        signature: { type: string }
+        operation:
+          type: string
+          enum: [search, callers, callees]
+        scope:
+          type: string
+          enum: [repository]
+          description: >-
+            ALWAYS `repository`. Relations are resolved inside one repository's graph;
+            this service never joins graphs, so a relation never crosses a repository
+            boundary. Present so the guarantee is visible in the payload.
+        related_to:
+          type: string
+          description: For `callers`/`callees`, the symbol the relation was resolved against.
+        edge_kind: { type: string }
+        confidence: { type: number }
 
     KnowledgeEvidence:
       type: object
