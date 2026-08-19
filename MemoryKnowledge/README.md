@@ -162,8 +162,19 @@ query
 路由打分对象是每个仓库的 **Repository Profile**：仓库名 + 描述 + 标签 + 绑定的 Wiki 名 +
 Wiki 页面标题。它是确定性生成的（不调 LLM），只收录标题一类的轻量元数据，**不复制 Wiki 正文**，
 各字段长度都有服务端上限——它的唯一职责是回答「这个问题该优先去哪些仓库搜」。
-Profile 在仓库创建 / 元数据更新 / 绑定 / 解绑时自动刷新；Wiki 重新 ingest 属于资产侧事件，
-Workspace 层观察不到，用 `repository/profile/refresh` 显式刷新（传 `wiki_id` 可一次刷新绑定该 Wiki 的全部仓库）。
+**Profile 的维护是自动的**，共三条路径：
+
+| 触发 | 机制 |
+| --- | --- |
+| 仓库创建 / 元数据更新 / 绑定 / 解绑 | `WorkspaceService` 的 `onRepositoryChanged` 通知，best-effort，失败不回滚用户的写操作 |
+| Wiki ingest 完成 | `WikiService` 的 `onWikiIndexed` 通知 → 刷新**所有**绑定该 Wiki 的仓库（页面标题参与路由，重新 ingest 会让它们一起过期） |
+| 服务启动 | 扫描没有 Profile 的仓库并补建。建表并不会填表——早于该功能的库有仓库行却没有 Profile，而没有 Profile 的仓库永远赢不了词面匹配，整个 Workspace 会长期停在兜底路由上 |
+
+`POST /v3/workspace/repository/profile/refresh` 仍然保留，作为 Profile 漂移时的显式修复入口
+（传 `repository_id` 修一个，传 `wiki_id` 修所有绑定该 Wiki 的仓库）。
+
+> WikiService 不知道 Workspace / Repository / Profile 的存在，它只是宣告「这个 Wiki 的内容变了」；
+> 由 Workspace 侧决定要不要重建什么。路由逻辑不会渗进 Wiki 引擎。
 
 若某个 query 在所有仓库 Profile 上都没有词面命中，则按 Workspace 顺序确定性地退化选取前 N 个仓库，
 并在 `stats.routing_fallback=true` 中如实标记——兜底不会被包装成一次自信的路由决策。
@@ -255,6 +266,19 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
 > **本阶段没有做的事**：Repository 可以绑定 CodeGraph，数据模型与接口已经打通，但**跨仓库的代码
 > 推理（跨仓调用图、跨仓影响面、包依赖推断、图路由）尚未实现**，也没有任何 Agent 工具声称提供它。
 > 需要查代码时仍然使用对应仓库自己的 code-graph 资源。
+
+### 已验证到什么程度
+
+| 验证 | 内容 | 结果 |
+| --- | --- | --- |
+| 确定性验收 | 12 个主题各异的 Repository，真实磁盘 FTS5/BM25 Wiki 索引，真实 RepositoryRetriever（无 LLM） | Repository Recall@3 = 1.000（6 个 ground-truth query），平均只打开 1.67/12 个仓库 |
+| 真实 LLM Reranker | 通过与 Wiki ingest 相同的 provider 抽象，跑 5 / 20 / 最大候选数、字符预算、快照截断、排序完整性、provider 不可达与超时兜底 | 9/9 通过 |
+| Live Hub 全链路 | 部署环境（MemoryCore + MemoryKnowledge + MemoryPanel + MemoryProxy）+ 真实 Wiki ingest + 真实 LLM 重排 | 通过：Recall@1 = 0.833、Recall@3 = 1.000、证据 100% 来自预期仓库、routing fallback 0%、部分失败 0%、路由在重复请求间确定 |
+
+复现命令见 `scripts/acceptance/README.md`。
+
+> 这些数字衡量的是**文档检索**：仓库路由是否选对、证据是否可追溯回原页。
+> 它们**不**代表任何跨仓库代码推理能力——那部分尚未实现。
 
 ### 检索相关服务端配置
 

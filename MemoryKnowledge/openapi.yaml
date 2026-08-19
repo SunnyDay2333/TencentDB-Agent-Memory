@@ -1307,24 +1307,39 @@ paths:
   /workspace/wiki/search:
     post:
       tags: [Workspace]
-      summary: Search every wiki in a workspace (cross-repository, RRF-fused)
+      summary: Search a workspace's repository wikis (server-routed, reranked)
       description: |
-        One request replaces N single-wiki searches.
+        One request replaces N single-wiki searches, and the server decides which
+        repositories to open — the caller never lists repositories and loops.
 
-        Flow: expand Workspace → Repositories → bound wikis, drop missing/not-ready
-        assets (recording why), query the remaining wikis through the existing
-        single-wiki engine with bounded concurrency, attribute each hit to its
-        repository, dedupe by `repository_id + wiki_id + page_ref`, fuse with RRF
-        (`k = 60`), truncate to `limit` and group by repository.
+        Flow:
 
-        **Partial failure is a success.** A missing, not-ready or throwing wiki
-        appears in `failures[]` while the other repositories still return results, and
-        `stats.partial` becomes true. An empty workspace and a workspace with no
-        ready wiki both return a well-formed empty result, never an error — so a
-        caller can tell "no evidence" apart from "could not look".
+        ```
+        query → RepositoryRetriever → Top-K repositories → their bound wikis
+              → parallel wiki search (existing single-wiki engine, bounded concurrency)
+              → evidence normalisation → global reranker → Top-N
+        ```
 
-        A wiki shared by several repositories is queried **once** but still produces one
-        evidence item per owning repository; see the stats field descriptions.
+        Routing scores each repository's deterministic profile (name, description, tags,
+        bound wiki names, wiki page titles) with FTS5/BM25 and opens only the top few.
+        Missing / not-ready assets are dropped with a recorded reason. Every hit is
+        attributed to its owning repository. Ordering comes from the reranker, and
+        `ranking_source` states whether it was the LLM or the deterministic fallback;
+        when routing found no lexical match at all, `stats.routing_fallback` is true.
+
+        Indexes are never merged: each wiki is queried on its own index, and a wiki
+        shared by several repositories is queried **once** while still producing one
+        evidence item per owning repository. See the stats field descriptions.
+
+        `retrieval_mode: exhaustive` opens every wiki in the workspace. It exists as a
+        benchmark baseline and debugging aid — it is not the production path, and
+        routing is never silently skipped for a small workspace.
+
+        **Partial failure is a success.** A missing, not-ready, timing-out or throwing
+        wiki appears in `failures[]` while the other repositories still return results,
+        and `stats.partial` becomes true. An empty workspace and a workspace with no
+        ready wiki both return a well-formed empty result, never an error — so a caller
+        can tell "no evidence" apart from "could not look".
       operationId: searchWorkspaceWikis
       requestBody:
         required: true

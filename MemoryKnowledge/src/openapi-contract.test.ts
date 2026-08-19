@@ -161,6 +161,32 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(description).toContain("There is no `fusion_score`");
   });
 
+  it("describes the search operation as routed, with no trace of the retired fusion", () => {
+    // `info.description` being right is not enough: the operation a reader actually
+    // lands on carries its own summary and description, and those drifted once already.
+    const op = doc.paths["/workspace/wiki/search"].post as { summary: string; description: string };
+    const text = `${op.summary}\n${op.description}`;
+    expect(text).toMatch(/RepositoryRetriever|routing|routed/i);
+    expect(text).toContain("retrieval_mode");
+    expect(text).toContain("ranking_source");
+    expect(text).toContain("routing_fallback");
+    // The deleted algorithm must not be presented as how this endpoint works.
+    expect(text).not.toMatch(/RRF/);
+    expect(text).not.toMatch(/Reciprocal Rank/i);
+    expect(text).not.toMatch(/fuse|fused|fusion/i);
+    expect(text).not.toMatch(/k = 60/);
+  });
+
+  it("no operation anywhere still advertises the retired fusion", () => {
+    for (const [path, item] of Object.entries(doc.paths)) {
+      for (const [method, op] of Object.entries(item as Record<string, unknown>)) {
+        if (!op || typeof op !== "object") continue;
+        const { summary = "", description = "" } = op as { summary?: string; description?: string };
+        expect(`${summary} ${description}`, `${method.toUpperCase()} ${path}`).not.toMatch(/RRF|fusion_score/);
+      }
+    }
+  });
+
   it("never presents cross-repository CodeGraph reasoning as available", () => {
     const spec = JSON.stringify(doc);
     for (const claim of ["cross-repository call graph", "cross-repository impact", "GraphRAG"]) {
