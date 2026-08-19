@@ -18,7 +18,6 @@ import { BuildQueue } from "./store/index.js";
 import {
   SqliteWorkspaceStore,
   WorkspaceService,
-  WorkspaceRetriever,
   type IWorkspaceStore,
 } from "./store/index.js";
 import {
@@ -34,6 +33,7 @@ import {
   RepositoryProfileService,
   LexicalRepositoryRetriever,
   LlmEvidenceReranker,
+  WorkspaceRetriever,
   type EvidenceReranker,
   type WorkspaceRetrievalConfig,
 } from "./retrieval/index.js";

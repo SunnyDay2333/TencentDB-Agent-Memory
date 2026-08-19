@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { createToolsRoutes } from "./tools.js";
 import { WikiService, CodeGraphService } from "../store/index.js";
-import type { WikiSearchFn } from "../store/index.js";
+import type { WikiSearchFn } from "../retrieval/index.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
 import type { SearchResponse } from "../engines/wiki/types.js";

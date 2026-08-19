@@ -20,8 +20,8 @@
 
 import { Hono } from "hono";
 
-import type { WorkspaceService, WorkspaceRetriever } from "../store/index.js";
-import type { RepositoryProfileService } from "../retrieval/index.js";
+import type { WorkspaceService } from "../store/index.js";
+import type { RepositoryProfileService, WorkspaceRetriever } from "../retrieval/index.js";
 import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
 import {
   ASSET_VISIBILITIES,

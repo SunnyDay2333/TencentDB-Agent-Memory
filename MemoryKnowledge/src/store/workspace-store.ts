@@ -470,8 +470,11 @@ export class SqliteWorkspaceStore implements IWorkspaceStore {
   }
 
   /**
-   * Repositories of a workspace, ordered by binding `position` then `repository_id` so the
-   * expansion order (and therefore the RRF tie-break order in phase 2) is deterministic.
+   * Repositories of a workspace, ordered by binding `position` then `repository_id`.
+   *
+   * The order is deterministic because retrieval leans on it twice: it is the tie-break
+   * for equally-scored routing candidates, and it is the deterministic fallback order
+   * when a query matches no repository profile at all.
    * The join to `knowledge_repository` re-applies the service filter.
    */
   listWorkspaceRepositories(serviceId: string, workspaceId: string): WorkspaceRepositoryRow[] {

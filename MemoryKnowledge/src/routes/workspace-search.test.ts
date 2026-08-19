@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { Hono } from "hono";
 
 import { createWorkspaceRoutes } from "./workspace.js";
-import type { WikiSearchFn } from "../store/index.js";
+import type { WikiSearchFn } from "../retrieval/index.js";
 import {
   createHarness,
   createTestWorkspaceRetriever,

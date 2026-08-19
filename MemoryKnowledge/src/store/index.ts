@@ -71,34 +71,6 @@ export type {
   RepositoryWithAssets,
 } from "./workspace-service.js";
 
-/**
- * Retrieval re-exports.
- *
- * The retrieval brain lives in `src/retrieval/` and is imported from there directly;
- * these two lines exist only so long-standing `store/index.js` importers (routes, MCP)
- * keep resolving. New code should import from `../retrieval/index.js`.
- */
-export type {
-  KnowledgeEvidence,
-  KnowledgeEvidenceSourceType,
-  WikiEvidenceMetadata,
-} from "../retrieval/evidence.js";
-
-export { WorkspaceRetriever } from "../retrieval/workspace-retriever.js";
-export type {
-  WorkspaceRetrieverOptions,
-  WorkspaceSearchParams,
-  WorkspaceSearchOutcome,
-  WorkspaceSearchResponse,
-  WorkspaceSearchStats,
-  WorkspaceSearchDebug,
-  RepositoryGroup,
-  SelectedRepository,
-  WikiFailure,
-  WikiFailureReason,
-  WikiSearchFn,
-} from "../retrieval/workspace-retriever.js";
-
 export { BuildQueue } from "./build-queue.js";
 export { SerialQueue } from "./serial-queue.js";
 

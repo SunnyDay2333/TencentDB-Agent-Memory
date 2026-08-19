@@ -14,12 +14,8 @@
 
 import { Hono } from "hono";
 
-import type {
-  WikiService,
-  CodeGraphService,
-  WorkspaceService,
-  WorkspaceRetriever,
-} from "../store/index.js";
+import type { WikiService, CodeGraphService, WorkspaceService } from "../store/index.js";
+import type { WorkspaceRetriever } from "../retrieval/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
