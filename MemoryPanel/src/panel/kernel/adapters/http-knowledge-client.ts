@@ -343,6 +343,15 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     });
   }
 
+  async workspaceRefreshRepositoryProfile(
+    target: { repositoryId: string } | { wikiId: string },
+  ): Promise<Record<string, unknown>> {
+    return this.post(
+      '/v3/workspace/repository/profile/refresh',
+      'repositoryId' in target ? { repository_id: target.repositoryId } : { wiki_id: target.wikiId },
+    );
+  }
+
   /**
    * Workspace 跨仓库 Wiki 检索。
    *

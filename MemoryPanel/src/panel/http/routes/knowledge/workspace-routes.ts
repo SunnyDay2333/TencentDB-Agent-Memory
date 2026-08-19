@@ -509,6 +509,36 @@ export function registerWorkspaceRoutes(api: Hono, deps: PanelDeps): void {
     );
   });
 
+  /**
+   * 重建 Repository 的路由 Profile。
+   *
+   * Profile 在 create / update / bind / unbind 以及 Wiki ingest 完成后会自动刷新，
+   * 这里是「已经漂了」时的显式修复入口：传 repository_id 修一个，传 wiki_id 则修所有
+   * 绑定该 Wiki 的仓库（一个 Wiki 可能被多个仓库引用，它们会一起过期）。
+   *
+   * 权限：与其它写操作一致，要求调用者是该 team 成员。
+   */
+  api.post(`${P}/repository/profile/refresh`, mw, async (c) => {
+    const ctx = buildCtx(c);
+    const body = await readJson(c);
+    const teamId = str(body, 'team_id');
+    const repositoryId = str(body, 'repository_id');
+    const wikiId = str(body, 'wiki_id');
+    if (!teamId) return respondControlError(c, 400, 'MISSING_TEAM_ID');
+    if (repositoryId && !REPOSITORY_ID_RE.test(repositoryId)) {
+      return respondControlError(c, 400, 'INVALID_REPOSITORY_ID');
+    }
+    if (wikiId && !WIKI_ID_RE.test(wikiId)) return respondControlError(c, 400, 'INVALID_ASSET_ID');
+    if (!repositoryId && !wikiId) return respondControlError(c, 400, 'MISSING_REPOSITORY_ID');
+
+    const gate = await requireTeamMember(deps, c, ctx, teamId);
+    if ('error' in gate) return gate.error;
+    const kc = deps.knowledgeClientFactory(ctx.instanceId);
+    return runKs(c, () =>
+      kc.workspaceRefreshRepositoryProfile(repositoryId ? { repositoryId } : { wikiId: wikiId! }),
+    );
+  });
+
   // ═══════════════ 跨仓库检索 ═══════════════
 
   api.post(`${P}/wiki/search`, mw, async (c) => {

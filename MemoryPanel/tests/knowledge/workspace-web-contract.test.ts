@@ -81,6 +81,7 @@ describe('web client paths resolve to Panel routes', () => {
       '/knowledge/workspace/repository/delete',
       '/knowledge/workspace/repository/bind',
       '/knowledge/workspace/repository/unbind',
+      '/knowledge/workspace/repository/profile/refresh',
       '/knowledge/workspace/asset/bind',
       '/knowledge/workspace/asset/unbind',
       '/knowledge/workspace/wiki/search',

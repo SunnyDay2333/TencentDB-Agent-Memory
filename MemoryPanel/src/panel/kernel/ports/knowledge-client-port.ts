@@ -390,4 +390,12 @@ export interface KnowledgeClientPort {
   workspaceUnbindAsset(teamId: string, repositoryId: string, assetId: string, assetType?: string): Promise<AssetBindResult>;
 
   workspaceWikiSearch(workspaceId: string, input: WorkspaceSearchInput): Promise<WorkspaceSearchResult>;
+  /**
+   * Rebuild the routing profile of one repository, or of every repository binding one
+   * wiki. Profiles refresh themselves on create / update / bind / unbind and after a wiki
+   * finishes ingesting; this is the operator repair path for a profile that drifted.
+   */
+  workspaceRefreshRepositoryProfile(
+    target: { repositoryId: string } | { wikiId: string },
+  ): Promise<Record<string, unknown>>;
 }
