@@ -34,6 +34,8 @@ import {
   LexicalRepositoryRetriever,
   LlmEvidenceReranker,
   WorkspaceRetriever,
+  WorkspaceCodeSearchService,
+  createInstancePoolLoader,
   type EvidenceReranker,
   type WorkspaceRetrievalConfig,
 } from "./retrieval/index.js";
@@ -83,6 +85,8 @@ export interface KnowledgeModule {
   workspaceService: WorkspaceService;
   /** Routed cross-repository wiki search over a Workspace (routing → retrieval → rerank). */
   workspaceRetriever: WorkspaceRetriever;
+  /** Routed cross-repository CODE search over a Workspace's bound CodeGraphs. */
+  workspaceCodeSearch: WorkspaceCodeSearchService;
   /** Repository routing profiles — the only writer of the profile / FTS tables. */
   repositoryProfileService: RepositoryProfileService;
   /** Resolved retrieval configuration (exposed so admin routes can report it). */
@@ -333,6 +337,30 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     rerankerFor,
   });
 
+  /**
+   * Code search reuses the SAME repository router as wiki search — that is the whole
+   * point of the shared `routeWorkspace`. It differs only in what it opens afterwards:
+   * the selected repositories' code graphs, loaded lazily through the existing instance
+   * pool so a cold graph is opened once and then shared with the single-graph tools.
+   */
+  const workspaceCodeSearch = new WorkspaceCodeSearchService({
+    workspaceService,
+    assetStore: store,
+    repositoryRetriever: new LexicalRepositoryRetriever({
+      profileStore,
+      config: retrievalConfig.routing,
+    }),
+    loadCodeGraph: createInstancePoolLoader({
+      dirFor: (serviceId, teamId, codeGraphId) => cgService.dirFor(serviceId, teamId, codeGraphId),
+      get: (codeGraphId) => instancePool.get(codeGraphId),
+      ...(instancePool.loadIfMissing
+        ? { loadIfMissing: (id: string, dir: string) => instancePool.loadIfMissing!(id, dir) }
+        : {}),
+    }),
+    config: retrievalConfig,
+    rerankerFor,
+  });
+
   // Restart recovery: mark interrupted tasks as failed
   const interrupted = store.markInterruptedAsFailed();
   if (interrupted > 0) {
@@ -419,6 +447,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceStore,
     workspaceService,
     workspaceRetriever,
+    workspaceCodeSearch,
     repositoryProfileService,
     retrievalConfig,
     instancePool,

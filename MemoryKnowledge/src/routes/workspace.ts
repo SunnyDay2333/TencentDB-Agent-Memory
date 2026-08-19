@@ -18,10 +18,15 @@
  * Routes stay thin: parsing + status mapping only, every rule lives in the service.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import type { WorkspaceService } from "../store/index.js";
-import type { RepositoryProfileService, WorkspaceRetriever } from "../retrieval/index.js";
+import type {
+  RepositoryProfileService,
+  WorkspaceRetriever,
+  WorkspaceCodeSearchService,
+  CodeRetrievalOperation,
+} from "../retrieval/index.js";
 import type { BindOutcome, UnbindOutcome, AssetUnbindOutcome, AssetVisibility } from "../store/index.js";
 import {
   ASSET_VISIBILITIES,
@@ -51,6 +56,11 @@ export interface WorkspaceRouteDeps {
    */
   repositoryProfileService?: RepositoryProfileService;
   /**
+   * Optional so management routes can be mounted without code retrieval. When absent the
+   * code endpoints answer 503 rather than pretending the capability exists.
+   */
+  workspaceCodeSearch?: WorkspaceCodeSearchService;
+  /**
    * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
    * Persisted as the Workspace's `service_url` on create so the control plane can
    * register it as a knowledge asset the Agent can self-discover.
@@ -60,6 +70,7 @@ export interface WorkspaceRouteDeps {
 
 const QUERY_MAX = 2000;
 const REPOSITORY_IDS_MAX = 200;
+const SYMBOL_MAX = 200;
 
 /**
  * ID validation is namespace-aware, not just "safe path segment".
@@ -151,7 +162,13 @@ function bindOutcomeError(outcome: BindOutcome | UnbindOutcome | AssetUnbindOutc
 
 export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
   const app = new Hono();
-  const { workspaceService, workspaceRetriever, repositoryProfileService, publicBaseUrl } = deps;
+  const {
+    workspaceService,
+    workspaceRetriever,
+    repositoryProfileService,
+    workspaceCodeSearch,
+    publicBaseUrl,
+  } = deps;
 
   // ═══════════════════ Cross-repository wiki search ═══════════════════
 
@@ -227,6 +244,87 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     }
     return c.json(wrapOk(outcome.response));
   });
+
+  // ═══════════════════ Cross-repository code search ═══════════════════
+
+  /**
+   * Shared handler for the three code operations. They differ only in which input is
+   * required — `search` needs a query, the relation operations need a symbol — so the
+   * validation, clamping and error mapping live in one place.
+   *
+   * IMPORTANT SEMANTICS: `callers`/`callees` are resolved INSIDE each selected
+   * repository's own graph and then aggregated. This service never joins two graphs, so a
+   * result never implies a cross-repository call edge. Every evidence item says so via
+   * `metadata.scope = "repository"`.
+   */
+  const handleCodeSearch = async (c: Context, operation: CodeRetrievalOperation): Promise<Response> => {
+    if (!workspaceCodeSearch) {
+      return c.json(wrapError(503, "workspace code search is not available"), 503);
+    }
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    const body = await c.req.json<Record<string, unknown>>();
+
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) return c.json(wrapError(400, "workspace_id is required"), 400);
+    if (!isWorkspaceId(workspaceId)) return badPrefix("workspace_id", "ws-");
+
+    const rawSymbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
+    const rawQuery = typeof body.query === "string" ? body.query.trim() : "";
+    if (operation === "search") {
+      if (!rawQuery) return c.json(wrapError(400, "query is required"), 400);
+    } else if (!rawSymbol) {
+      return c.json(wrapError(400, "symbol is required"), 400);
+    }
+    const query = rawQuery || rawSymbol;
+    if (query.length > QUERY_MAX) return c.json(wrapError(400, `query exceeds ${QUERY_MAX} chars`), 400);
+    if (rawSymbol.length > SYMBOL_MAX) return c.json(wrapError(400, `symbol exceeds ${SYMBOL_MAX} chars`), 400);
+
+    let repositoryIds: string[] | undefined;
+    if (body.repository_ids !== undefined) {
+      if (!Array.isArray(body.repository_ids)) return c.json(wrapError(400, "repository_ids must be string[]"), 400);
+      if (body.repository_ids.length > REPOSITORY_IDS_MAX) {
+        return c.json(wrapError(400, `repository_ids exceeds max ${REPOSITORY_IDS_MAX}`), 400);
+      }
+      if (!body.repository_ids.every((v): v is string => isWorkspaceRepositoryId(v))) {
+        return c.json(wrapError(400, "repository_ids must all be valid repo- ids"), 400);
+      }
+      repositoryIds = body.repository_ids;
+    }
+
+    const retrievalMode = body.retrieval_mode;
+    if (retrievalMode !== undefined && retrievalMode !== "routed" && retrievalMode !== "exhaustive") {
+      return c.json(wrapError(400, "retrieval_mode must be 'routed' or 'exhaustive'"), 400);
+    }
+
+    const outcome = await workspaceCodeSearch.search({
+      serviceId,
+      workspaceId,
+      query,
+      ...(rawSymbol ? { symbol: rawSymbol } : {}),
+      operation,
+      ...(repositoryIds ? { repositoryIds } : {}),
+      limit: typeof body.limit === "number" ? body.limit : undefined,
+      repositoryLimit: typeof body.repository_limit === "number" ? body.repository_limit : undefined,
+      perGraphLimit: typeof body.per_graph_limit === "number" ? body.per_graph_limit : undefined,
+      retrievalMode,
+      debug: body.debug === true,
+    });
+
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    if (outcome.kind === "symbol_required") return c.json(wrapError(400, "symbol is required"), 400);
+    if (outcome.kind === "invalid_repository_ids") {
+      return c.json(
+        wrapError(400, `repository_ids not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+        400,
+      );
+    }
+    return c.json(wrapOk(outcome.response));
+  };
+
+  app.post("/code/search", async (c) => handleCodeSearch(c, "search"));
+  app.post("/code/callers", async (c) => handleCodeSearch(c, "callers"));
+  app.post("/code/callees", async (c) => handleCodeSearch(c, "callees"));
 
   // ═══════════════════ Workspace ═══════════════════
 

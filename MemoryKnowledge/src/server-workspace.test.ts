@@ -189,7 +189,13 @@ describe("Agent self-discovery through the real server", () => {
     const res = await call("/tools/list", { knowledge_id: workspaceId });
     expect(res.status).toBe(200);
     expect(res.body.data.type).toBe("workspace");
-    expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual(["list_repositories", "search_wikis"]);
+    expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
+      "code_callees",
+      "code_callers",
+      "list_repositories",
+      "search_code",
+      "search_wikis",
+    ]);
   });
 
   it("tools/call runs ONE routed search_wikis — the Agent never loops repositories", async () => {
@@ -209,19 +215,33 @@ describe("Agent self-discovery through the real server", () => {
     }
   });
 
-  it("tools/list exposes only the two read-only workspace tools", async () => {
+  it("tools/list exposes only read-only workspace tools, and no cross-repo reasoning", async () => {
     const res = await call("/tools/list", { knowledge_id: workspaceId });
-    expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
-      "list_repositories",
-      "search_wikis",
-    ]);
-    // Listing a repository's bound CodeGraph asset is fine — that binding is real.
-    // What must NOT exist is a tool offering cross-repository CODE reasoning, which
-    // this phase does not implement.
-    const toolNames: string[] = res.body.data.tools.map((t: any) => t.name);
-    for (const name of toolNames) {
-      expect(name).not.toMatch(/code|graph|symbol|caller|callee|impact/i);
+    const tools: Array<{ name: string; description: string }> = res.body.data.tools;
+
+    // Read-only surface: no management verb is reachable from a tool call.
+    for (const t of tools) {
+      expect(t.name).not.toMatch(/create|update|delete|bind|unbind|ingest|sync/i);
     }
+
+    // Code tools exist in this phase, but must not claim cross-repository reasoning.
+    const code = tools.filter((t) => /^(search_code|code_call(ers|ees))$/.test(t.name));
+    expect(code).toHaveLength(3);
+
+    // The relation tools must actively DENY cross-repository chains, not merely omit the
+    // claim — an Agent reading "find callers across repositories" would reasonably infer
+    // a capability that does not exist.
+    for (const name of ["code_callers", "code_callees"]) {
+      const description = code.find((t) => t.name === name)!.description;
+      expect(description, name).toContain("逐仓库独立解析");
+      expect(description, name).toContain("不构成跨仓调用链");
+      expect(description, name).toContain('scope 恒为 "repository"');
+    }
+    // search_code must say it does not do call chains / impact.
+    expect(code.find((t) => t.name === "search_code")!.description).toContain("不提供跨仓库的调用链");
+
+    // And impact is not offered at all this phase.
+    expect(tools.map((t) => t.name)).not.toContain("code_impact");
   });
 
   it("tools/call rejects a non-whitelisted tool with 403", async () => {

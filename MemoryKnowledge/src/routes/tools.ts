@@ -15,7 +15,7 @@
 import { Hono } from "hono";
 
 import type { WikiService, CodeGraphService, WorkspaceService } from "../store/index.js";
-import type { WorkspaceRetriever } from "../retrieval/index.js";
+import type { WorkspaceRetriever, WorkspaceCodeSearchService, CodeRetrievalOperation } from "../retrieval/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
@@ -30,6 +30,8 @@ export interface ToolsRouteDeps {
   /** Optional: composite-asset tools are only exposed when both services are wired. */
   workspaceService?: WorkspaceService;
   workspaceRetriever?: WorkspaceRetriever;
+  /** Optional: code tools only appear when code retrieval is wired. */
+  workspaceCodeSearch?: WorkspaceCodeSearchService;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -183,7 +185,12 @@ const CODE_GRAPH_TOOLS: HttpToolDef[] = [
 ];
 
 /**
- * Workspace tools (2) — read-only, cross-repository.
+ * Workspace tools (5) — read-only, cross-repository.
+ *
+ * Wiki and code stay separate tools on purpose. They answer different intents, produce
+ * different candidate shapes and rank differently; collapsing them into one
+ * `search_knowledge` would hide which modality actually answered, and make a wrong answer
+ * harder to diagnose. They share routing, evidence and stats underneath.
  *
  * Deliberately NOT here: create/update/delete/bind/unbind. Those are control-plane
  * operations; an Agent gets to read the composite asset, never to reshape it.
@@ -199,6 +206,47 @@ const WORKSPACE_TOOLS: HttpToolDef[] = [
       "列出该 Workspace 内的全部 Repository 及其绑定的 Wiki / CodeGraph 资产。" +
       "用于先看清这个 Workspace 覆盖了哪些仓库；**不需要**先调它再逐个搜索。",
     params: {},
+  },
+  {
+    name: "search_code",
+    description:
+      "【跨仓库代码检索】在该 Workspace 中检索代码符号（函数 / 方法 / 类 / 接口）。" +
+      "服务端会先判断该问题应该去哪几个 Repository 查，再检索这几个 Repository 各自已有的 CodeGraph，" +
+      "最后汇总为带出处的证据。**不要**自己列仓库再逐个调用单仓 code-graph 工具。" +
+      "返回的每条证据都带 repository / code graph / 文件路径 / 行号，可直接引用。" +
+      "注意：本工具只做**符号检索**，不提供跨仓库的调用链或影响面分析。",
+    params: {
+      query: { type: "string", required: true, description: "符号名或关键词，如 \"JWT validation\"、\"refund\"" },
+      repository_ids: {
+        type: "array",
+        required: false,
+        description: "可选：限定只在这些 Repository 中检索（必须属于本 Workspace）。省略时由服务端自动路由。",
+      },
+      limit: { type: "integer", required: false, default: 20, description: "返回证据条数上限" },
+    },
+  },
+  {
+    name: "code_callers",
+    description:
+      "查找调用某个符号的位置。**逐仓库独立解析后汇总**：每条结果都只表示「在该 Repository 内部，" +
+      "谁调用了这个符号」，不同 Repository 的结果之间**不构成跨仓调用链**（本阶段不具备跨仓库调用图能力）。" +
+      "每条证据的 metadata.scope 恒为 \"repository\"。",
+    params: {
+      symbol: { type: "string", required: true, description: "要查调用者的符号名，如 \"validateJwtToken\"" },
+      repository_ids: { type: "array", required: false, description: "可选：限定 Repository 范围。" },
+      limit: { type: "integer", required: false, default: 20, description: "返回证据条数上限" },
+    },
+  },
+  {
+    name: "code_callees",
+    description:
+      "查找某个符号调用了哪些符号。与 code_callers 同样是**逐仓库独立解析后汇总**，" +
+      "不同 Repository 的结果之间不构成跨仓调用链。每条证据的 metadata.scope 恒为 \"repository\"。",
+    params: {
+      symbol: { type: "string", required: true, description: "要查被调用者的符号名" },
+      repository_ids: { type: "array", required: false, description: "可选：限定 Repository 范围。" },
+      limit: { type: "integer", required: false, default: 20, description: "返回证据条数上限" },
+    },
   },
   {
     name: "search_wikis",
@@ -225,6 +273,14 @@ const WORKSPACE_TOOLS: HttpToolDef[] = [
 const WIKI_TOOL_NAMES = new Set(WIKI_TOOLS.map((t) => t.name));
 const CODE_GRAPH_TOOL_NAMES = new Set(CODE_GRAPH_TOOLS.map((t) => t.name));
 const WORKSPACE_TOOL_NAMES = new Set(WORKSPACE_TOOLS.map((t) => t.name));
+/** The code subset — gated on code retrieval actually being wired. */
+const CODE_TOOL_NAMES = new Set(["search_code", "code_callers", "code_callees"]);
+/** Agent tool name → the code operation it runs. */
+const CODE_TOOL_OPERATION: Record<string, CodeRetrievalOperation> = {
+  search_code: "search",
+  code_callers: "callers",
+  code_callees: "callees",
+};
 
 // ═══════════════════════════════════════════════════════════════════════
 //  Route Factory
@@ -232,7 +288,7 @@ const WORKSPACE_TOOL_NAMES = new Set(WORKSPACE_TOOLS.map((t) => t.name));
 
 export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
   const app = new Hono();
-  const { wikiService, wikiMgr, cgService, instancePool, workspaceService, workspaceRetriever } = deps;
+  const { wikiService, wikiMgr, cgService, instancePool, workspaceService, workspaceRetriever, workspaceCodeSearch } = deps;
 
   // ── POST /tools/list ──
 
@@ -258,7 +314,11 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
         return c.json(wrapError(404, "knowledge resource not found"), 404);
       }
       type = "workspace";
-      tools = WORKSPACE_TOOLS;
+      // Never advertise a capability this deployment cannot serve: without code search
+      // wired, the code tools would 503 on first use.
+      tools = workspaceCodeSearch
+        ? WORKSPACE_TOOLS
+        : WORKSPACE_TOOLS.filter((t) => !CODE_TOOL_NAMES.has(t.name));
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "knowledge resource not found"), 404);
       name = row.name;
@@ -334,6 +394,19 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
 
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "workspace not found"), 404);
+
+      if (CODE_TOOL_NAMES.has(toolName)) {
+        if (!workspaceCodeSearch) {
+          return c.json(wrapError(503, "workspace code search is not available"), 503);
+        }
+        return executeWorkspaceCodeTool(
+          serviceId,
+          knowledgeId,
+          CODE_TOOL_OPERATION[toolName],
+          toolParams,
+          workspaceCodeSearch,
+        );
+      }
 
       return executeWorkspaceTool(
         serviceId,
@@ -527,6 +600,68 @@ async function executeWorkspaceTool(
     default:
       return Response.json(wrapError(403, `unknown tool: ${toolName}`), { status: 403 });
   }
+}
+
+/**
+ * Workspace CODE tool execution (read-only, cross-repository aggregation).
+ *
+ * Only `query`/`symbol`, `repository_ids` and `limit` are forwarded. Routing width,
+ * per-graph depth, concurrency and retrieval mode are server configuration and are not
+ * reachable from a tool call — an Agent must not be able to reshape ranking between two
+ * identical questions.
+ */
+async function executeWorkspaceCodeTool(
+  serviceId: string,
+  workspaceId: string,
+  operation: CodeRetrievalOperation,
+  params: Record<string, unknown>,
+  codeSearch: WorkspaceCodeSearchService,
+): Promise<Response> {
+  const symbol = typeof params.symbol === "string" ? params.symbol.trim() : "";
+  const query = typeof params.query === "string" ? params.query.trim() : "";
+
+  if (operation === "search" && !query) {
+    return Response.json(wrapError(400, "query is required"), { status: 400 });
+  }
+  if (operation !== "search" && !symbol) {
+    return Response.json(wrapError(400, "symbol is required"), { status: 400 });
+  }
+
+  let repositoryIds: string[] | undefined;
+  if (params.repository_ids !== undefined) {
+    if (
+      !Array.isArray(params.repository_ids) ||
+      !params.repository_ids.every((v): v is string => typeof v === "string" && isWorkspaceRepositoryId(v))
+    ) {
+      return Response.json(wrapError(400, "repository_ids must be an array of repo- ids"), { status: 400 });
+    }
+    repositoryIds = params.repository_ids;
+  }
+
+  const outcome = await codeSearch.search({
+    serviceId,
+    workspaceId,
+    query: query || symbol,
+    ...(symbol ? { symbol } : {}),
+    operation,
+    ...(repositoryIds ? { repositoryIds } : {}),
+    limit: typeof params.limit === "number" ? params.limit : undefined,
+  });
+
+  if (outcome.kind === "workspace_not_found") {
+    return Response.json(wrapError(404, "workspace not found"), { status: 404 });
+  }
+  if (outcome.kind === "symbol_required") {
+    return Response.json(wrapError(400, "symbol is required"), { status: 400 });
+  }
+  if (outcome.kind === "invalid_repository_ids") {
+    return Response.json(
+      wrapError(400, `repository_ids not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+      { status: 400 },
+    );
+  }
+  // Structured evidence with explicit provenance — the Agent reasons, not this service.
+  return Response.json(wrapOk(outcome.response));
 }
 
 // ═══════════════════════════════════════════════════════════════════════
