@@ -90,6 +90,19 @@ export interface WikiServiceOptions {
     /** Per-instance LLM resolver for summary generation (keyed by service_id). */
     resolveLlm: (serviceId: string) => import("../config.js").LlmConfig;
   };
+  /**
+   * Announced whenever a wiki's indexed content has changed (an ingest completed and the
+   * wiki is `ready`), so downstream indexes built FROM that content can rebuild.
+   *
+   * This is a one-way announcement, not a dependency: WikiService knows nothing about
+   * who listens or what they derive from a wiki. Today the Workspace layer subscribes to
+   * refresh the routing profiles of every repository binding this wiki — page titles feed
+   * routing, so a re-ingest silently invalidates them.
+   *
+   * Contract: implementations must be non-throwing and must not block. A failure here can
+   * never fail the ingest — the wiki is already committed and `ready` by this point.
+   */
+  onWikiIndexed?: (serviceId: string, wikiId: string) => void;
 }
 
 export interface CreateWikiParams {
@@ -214,6 +227,8 @@ export class WikiService {
     tmcCallbackUrl: string;
     resolveLlm: (serviceId: string) => import("../config.js").LlmConfig;
   };
+  /** See `WikiServiceOptions.onWikiIndexed`. */
+  private readonly onWikiIndexed?: (serviceId: string, wikiId: string) => void;
   /**
    * In-flight delete 标记：delete 命中一个正在排队/执行的 wiki 时置位，
    * worker 在检查点读取以决定中止。仅内存态（同 id 由 SerialQueue 串行 +
@@ -228,6 +243,7 @@ export class WikiService {
     this.queue = opts.queue ?? new BuildQueue();
     this.logger = opts.logger;
     this.callbackConfig = opts.callbackConfig;
+    this.onWikiIndexed = opts.onWikiIndexed;
   }
 
   dirFor(serviceId: string, teamId: string, wikiId: string): string {
@@ -1053,6 +1069,10 @@ export class WikiService {
       }
       this.logger?.info?.(`[wiki] ${wikiId} ready (pages: ${result?.pageCount ?? '?'})`);
 
+      // Announce BEFORE summary generation: onBuildComplete can spend a long time in an
+      // LLM call, and anything indexing this wiki's content should not wait on that.
+      this.notifyWikiIndexed(serviceId, wikiId);
+
       // Auto-generate summary + callback TMC
       await this.onBuildComplete(synced, "ready", null, ingestRunId);
     } catch (err) {
@@ -1073,6 +1093,24 @@ export class WikiService {
 
       // Callback TMC about failure
       await this.onBuildComplete(failed, "failed", msg, ingestRunId);
+    }
+  }
+
+  /**
+   * Tell any listener that this wiki's indexed content changed.
+   *
+   * Swallows listener errors on purpose: the wiki is already committed and `ready`, so a
+   * broken downstream index must not turn a successful ingest into a failure the user has
+   * to re-run. Failures are logged so a stale downstream index is diagnosable.
+   */
+  private notifyWikiIndexed(serviceId: string, wikiId: string): void {
+    if (!this.onWikiIndexed) return;
+    try {
+      this.onWikiIndexed(serviceId, wikiId);
+    } catch (err) {
+      this.logger?.warn?.(
+        `[wiki] onWikiIndexed listener failed for ${wikiId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
