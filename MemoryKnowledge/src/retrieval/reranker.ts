@@ -113,15 +113,17 @@ export interface LlmEvidenceRerankerOptions {
 }
 
 const SYSTEM_PROMPT = [
-  "You rank documentation search results by how well they answer a user's question.",
+  "You rank search results by how well they answer a user's question.",
   "",
-  "You are given a QUERY and a numbered list of CANDIDATES. Each candidate shows the",
-  "repository it came from, its wiki, its page title, its location and a verbatim snippet.",
+  "You are given a QUERY and a numbered list of CANDIDATES. Each candidate names the",
+  "repository it came from and then either a documentation page (wiki, title, location)",
+  "or a code symbol (kind, symbol, file, signature), followed by a verbatim snippet.",
   "",
   "Rules:",
   '- Reply with JSON only: {"rankings":[{"id":"c1","score":0.93},...]}. No prose, no markdown fence.',
   "- score is a number from 0 to 1: 1 = directly answers the query, 0 = unrelated.",
-  "- Use ONLY the candidate text shown. Never invent a candidate, a page or a fact.",
+  "- Use ONLY the candidate text shown. Never invent a candidate, a page, a symbol, a file or a fact.",
+  "- Never change which repository a candidate belongs to; you are ordering them, not editing them.",
   "- Every id you return must be one of the ids given. Do not rename or renumber them.",
   "- Judge each candidate on its own merits; the input order carries no information.",
 ].join("\n");
@@ -169,17 +171,30 @@ export function parseRerankResponse(text: string, validIds: Set<string>): LlmRan
 
 /** Render one candidate for the prompt, with its snippet trimmed to the per-item budget. */
 function renderCandidate(id: string, evidence: KnowledgeEvidence, snippetChars: number): string {
-  const wikiName = typeof evidence.metadata.wiki_name === "string" ? evidence.metadata.wiki_name : "";
+  const md = evidence.metadata;
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
   const snippet = evidence.snippet.slice(0, snippetChars).replace(/\s+/g, " ").trim();
-  return [
-    `[${id}]`,
-    `repository: ${evidence.repository_name}`,
-    wikiName ? `wiki: ${wikiName}` : `asset: ${evidence.asset_id}`,
-    `title: ${evidence.title}`,
-    `location: ${evidence.location}`,
-    `local_rank: ${evidence.local_rank}`,
-    `snippet: ${snippet}`,
-  ].join("\n");
+
+  // Code and wiki candidates describe different things, so they are shown differently: a
+  // model judging a symbol needs its kind and file, a model judging a page needs its wiki.
+  // Both keep the same envelope fields so ids, provenance and ranking stay uniform.
+  const lines = [`[${id}]`, `repository: ${evidence.repository_name}`];
+  if (evidence.source_type === "code_graph") {
+    const kind = str(md.symbol_type) ?? "symbol";
+    lines.push(`kind: code ${kind}`);
+    lines.push(`symbol: ${str(md.qualified_name) ?? str(md.symbol) ?? evidence.title}`);
+    const file = str(md.file) ?? evidence.location;
+    lines.push(`file: ${file}${typeof md.line === "number" ? `:${md.line}` : ""}`);
+    const signature = str(md.signature);
+    if (signature) lines.push(`signature: ${signature}`);
+  } else {
+    const wikiName = str(md.wiki_name);
+    lines.push(wikiName ? `wiki: ${wikiName}` : `asset: ${evidence.asset_id}`);
+    lines.push(`title: ${evidence.title}`);
+    lines.push(`location: ${evidence.location}`);
+  }
+  lines.push(`local_rank: ${evidence.local_rank}`, `snippet: ${snippet}`);
+  return lines.join("\n");
 }
 
 /**

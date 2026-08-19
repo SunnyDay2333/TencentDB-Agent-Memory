@@ -160,6 +160,106 @@ describe("batching", () => {
   });
 });
 
+describe("code evidence", () => {
+  function codeEvidence(over: Partial<KnowledgeEvidence> = {}): KnowledgeEvidence {
+    return evidence({
+      source_type: "code_graph",
+      asset_id: "cg-11111111",
+      title: "AuthService::login",
+      location: "src/auth.ts#login:19-21",
+      snippet: "login(user: string): Token | null",
+      metadata: {
+        code_graph_id: "cg-11111111",
+        symbol: "login",
+        symbol_type: "method",
+        qualified_name: "AuthService::login",
+        file: "src/auth.ts",
+        line: 19,
+        signature: "(user: string): Token | null",
+        operation: "search",
+        scope: "repository",
+      },
+      ...over,
+    });
+  }
+
+  it("renders a code candidate with its symbol, kind and file", async () => {
+    const prompts: string[] = [];
+    const chat: RerankChatFn = async ({ prompt }) => {
+      prompts.push(prompt);
+      return '{"rankings":[{"id":"c1","score":0.9}]}';
+    };
+    await new LlmEvidenceReranker({ config: RERANK_CONFIG, resolveChat: () => chat })
+      .forService("mem-a")
+      .rerank({ query: "who logs a user in", candidates: [codeEvidence()], limit: 5 });
+
+    const prompt = prompts[0];
+    expect(prompt).toContain("kind: code method");
+    expect(prompt).toContain("symbol: AuthService::login");
+    expect(prompt).toContain("file: src/auth.ts:19");
+    expect(prompt).toContain("signature: (user: string): Token | null");
+  });
+
+  it("ranks mixed wiki and code candidates in one call", async () => {
+    const chat: RerankChatFn = async () =>
+      '{"rankings":[{"id":"c1","score":0.4},{"id":"c2","score":0.95}]}';
+    const ranked = await new LlmEvidenceReranker({ config: RERANK_CONFIG, resolveChat: () => chat })
+      .forService("mem-a")
+      .rerank({
+        query: "how is login implemented",
+        candidates: [evidence({ title: "Login docs" }), codeEvidence()],
+        limit: 5,
+      });
+
+    expect(ranked[0].source_type).toBe("code_graph");
+    expect(ranked.every((r) => r.ranking_source === "llm")).toBe(true);
+  });
+
+  it("never lets the model rewrite provenance", async () => {
+    const chat: RerankChatFn = async () => '{"rankings":[{"id":"c1","score":1}]}';
+    const input = codeEvidence();
+    const [out] = await new LlmEvidenceReranker({ config: RERANK_CONFIG, resolveChat: () => chat })
+      .forService("mem-a")
+      .rerank({ query: "login", candidates: [input], limit: 5 });
+
+    expect(out.repository_id).toBe(input.repository_id);
+    expect(out.repository_name).toBe(input.repository_name);
+    expect(out.asset_id).toBe(input.asset_id);
+    expect(out.location).toBe(input.location);
+    expect(out.snippet).toBe(input.snippet);
+    expect(out.metadata).toEqual(input.metadata);
+    expect((out.metadata as { scope: string }).scope).toBe("repository");
+  });
+
+  it("falls back deterministically for code just like for wiki", async () => {
+    const ranked = await new LlmEvidenceReranker({
+      config: RERANK_CONFIG,
+      resolveChat: () => async () => "not json",
+    })
+      .forService("mem-a")
+      .rerank({ query: "login", candidates: [codeEvidence(), codeEvidence({ local_rank: 3 })], limit: 5 });
+
+    expect(ranked.every((r) => r.ranking_source === "fallback")).toBe(true);
+    expect(ranked.every((r) => r.rerank_score === null)).toBe(true);
+  });
+
+  it("tells the model not to reassign a repository", async () => {
+    const prompts: string[] = [];
+    await new LlmEvidenceReranker({
+      config: RERANK_CONFIG,
+      resolveChat: () => async ({ system }) => {
+        prompts.push(system);
+        return '{"rankings":[]}';
+      },
+    })
+      .forService("mem-a")
+      .rerank({ query: "q", candidates: [codeEvidence()], limit: 5 });
+
+    expect(prompts[0]).toMatch(/Never change which repository/i);
+    expect(prompts[0]).toMatch(/never invent a candidate, a page, a symbol, a file/i);
+  });
+});
+
 describe("LLM reranker", () => {
   const SERVICE = "mem-a";
 
