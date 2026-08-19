@@ -96,9 +96,12 @@ describe("renderKnowledgeToolsBlock — workspace resource tag", () => {
     expect(block).toContain("/tools/call");
   });
 
-  it("tells the agent to make ONE cross-project call, not ten single-wiki calls", () => {
+  it("tells the agent to make one routed call instead of looping single assets", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
     expect(block).toContain("search_wikis");
+    expect(block).toContain("search_code");
+    expect(block).toContain("code_callers");
+    expect(block).toContain("code_callees");
     expect(block).toContain("list_repositories");
     expect(block).toContain("一次调用");
     expect(block).toContain("不要");
@@ -120,12 +123,14 @@ describe("renderKnowledgeToolsBlock — workspace resource tag", () => {
   it("tells the agent the server does the routing, so it must not loop repositories", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
     expect(block).toContain("服务端会自己决定去哪几个仓库查");
-    expect(block).toMatch(/不要.*循环调用单 wiki 搜索/);
+    expect(block).toMatch(/不要.*循环调用单 wiki \/ code-graph 搜索/);
   });
 
   it("does not claim cross-repository code reasoning that does not exist", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
-    expect(block).toContain("跨仓库的代码推理尚未提供");
+    expect(block).toContain("不会建立跨仓库调用边");
+    expect(block).toContain("每条关系只在单个 Repository 内成立");
+    expect(block).toMatch(/不要.*串成一条调用链/);
   });
 
   it("states that management tools are not available to the agent", () => {
