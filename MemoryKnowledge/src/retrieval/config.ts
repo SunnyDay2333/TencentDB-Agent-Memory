@@ -47,7 +47,15 @@ export interface RerankConfig {
   maxCandidates: number;
   /** One batch's candidate count — reranking is batched, never one call per candidate. */
   batchSize: number;
-  /** Wall-clock budget for the whole rerank step (all batches). */
+  /**
+   * Wall-clock budget for the whole rerank step, ALL batches included.
+   *
+   * Sizing note: at `maxCandidates`/`batchSize` this is several sequential provider
+   * calls, so the budget has to cover the slowest of them plus provider variance. Set it
+   * too tight and the step does not fail loudly — it silently degrades every full-size
+   * query to the deterministic fallback, which is the worst outcome because the search
+   * still returns plausible results.
+   */
   timeoutMs: number;
   /** Character budget for one batch's rendered candidates; snippets are trimmed to fit. */
   charBudget: number;
@@ -109,7 +117,11 @@ export const WORKSPACE_RETRIEVAL_DEFAULTS = {
   rerankEnabled: true,
   rerankMaxCandidates: 60,
   rerankBatchSize: 30,
-  rerankTimeoutMs: 15_000,
+  // Measured against a real provider: 60 candidates = 2 batches ≈ 15s end to end, with
+  // per-call variance on top. 15s sat exactly on that boundary and lost the race often
+  // enough that full-size reranks routinely fell back. 45s leaves ~3x headroom while
+  // still bounding the request.
+  rerankTimeoutMs: 45_000,
   rerankCharBudget: 24_000,
   rerankSnippetChars: 400,
   profileMaxWikiTitles: 20,
