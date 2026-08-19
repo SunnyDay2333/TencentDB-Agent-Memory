@@ -11,7 +11,7 @@ import { SqliteRepositoryProfileStore } from "./repository-profile-store.js";
 import { RepositoryProfileService } from "./repository-profile-service.js";
 import { resolveWorkspaceRetrievalConfig } from "./config.js";
 import type { CodeEvidenceMetadata } from "./evidence.js";
-import type { LoadCodeGraphFn } from "./code-retriever.js";
+import { codeHitTier, isTestPath, type LoadCodeGraphFn } from "./code-retriever.js";
 import {
   makeFakeCodeGraph,
   makeBrokenCodeGraph,
@@ -491,5 +491,71 @@ describe("stats", () => {
   it("flags a routing fallback when nothing matches lexically", async () => {
     const res = await search({ query: "zzz-nonexistent-subject" });
     expect(res.stats.routing_fallback).toBe(true);
+  });
+});
+
+describe("code hit ranking", () => {
+  /**
+   * Found on real repositories, not in fixtures: asked "JWT token validation",
+   * node-jsonwebtoken returned ten copies of the `const jwt = require('../')` line that
+   * heads every test file, ahead of the library's own code. These pin the ordering that
+   * fixed it.
+   */
+  const node = (kind: string, filePath: string) => ({ id: "x", kind, name: "n", filePath });
+
+  it("recognises test and fixture paths across layouts", () => {
+    for (const p of [
+      "test/jwt.tests.js", "tests/a.js", "__tests__/a.ts", "src/spec/a.ts",
+      "e2e/a.ts", "fixtures/a.ts", "benchmarks/a.ts", "examples/a.ts",
+      "src/thing.test.ts", "src/thing.spec.tsx", "src/deep/test/a.js",
+    ]) {
+      expect(isTestPath(p), p).toBe(true);
+    }
+    for (const p of ["src/index.ts", "lib/verify.js", "src/latest.ts", "src/contest.ts"]) {
+      expect(isTestPath(p), p).toBe(false);
+    }
+  });
+
+  it("ranks shipped source above tests, and definitions above bindings", () => {
+    const sourceDefinition = codeHitTier(node("class", "src/index.ts"));
+    const sourceBinding = codeHitTier(node("constant", "src/index.ts"));
+    const sourceFile = codeHitTier(node("file", "src/index.ts"));
+    const testDefinition = codeHitTier(node("function", "test/helper.js"));
+    const testBinding = codeHitTier(node("constant", "test/a.test.js"));
+
+    // Source beats tests even when the test node is a definition — that inversion is
+    // exactly what put `verifyJWTHelper` above the library's own code.
+    expect(sourceDefinition).toBeGreaterThan(testDefinition);
+    expect(sourceBinding).toBeGreaterThan(testDefinition);
+    expect(sourceFile).toBeGreaterThan(testDefinition);
+    // Within a location, definitions beat bindings and file nodes come last.
+    expect(sourceDefinition).toBeGreaterThan(sourceBinding);
+    expect(sourceBinding).toBeGreaterThan(sourceFile);
+    expect(testDefinition).toBeGreaterThan(testBinding);
+  });
+
+  it("prefers a source definition over a higher-scored test binding", async () => {
+    const { row: repo } = h.service.createRepository({
+      service_id: SERVICE_A, team_id: TEAM_A, name: "ranked", description: "jwt tokens", tags: ["jwt"],
+    });
+    h.service.bindRepository(SERVICE_A, workspaceId, repo.repository_id, TEAM_A, 90);
+    const cg = makeCodeGraph(h.assetStore, SERVICE_A, TEAM_A, "ranked");
+    h.service.bindAsset(SERVICE_A, repo.repository_id, "code_graph", cg.code_graph_id, TEAM_A);
+    graphByCodeGraphId.set(
+      cg.code_graph_id,
+      makeFakeCodeGraph([
+        // The engine would rank this first: exact name, and it appears earlier.
+        { name: "jwtToken", kind: "constant", file: "test/jwt.test.js", line: 1 },
+        { name: "jwtTokenVerify", kind: "function", file: "src/verify.ts", line: 10 },
+      ]),
+    );
+    service = await build();
+
+    const res = await search({ query: "jwtToken", repositoryIds: [repo.repository_id] });
+    const first = res.results[0].metadata as CodeEvidenceMetadata;
+    expect(first.file).toBe("src/verify.ts");
+    expect(first.symbol_type).toBe("function");
+    // The test binding is still returned — a preference, never a filter.
+    expect(res.results.map((r) => (r.metadata as CodeEvidenceMetadata).file)).toContain("test/jwt.test.js");
   });
 });

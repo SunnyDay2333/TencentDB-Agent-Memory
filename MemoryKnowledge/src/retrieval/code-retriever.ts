@@ -98,6 +98,59 @@ interface CodeTarget {
   row: CodeGraphRow;
 }
 
+/**
+ * Rank a graph's raw hits into what is actually worth showing.
+ *
+ * The engine ranks by name similarity alone. On a real repository that is badly
+ * misleading: asked "JWT token validation", `node-jsonwebtoken` returned ten copies of
+ * the `const jwt = require('../')` line that sits at the top of every test file, ahead of
+ * the implementation — technically the closest name match, and useless as an answer.
+ *
+ * Two deterministic preferences fix it, applied before the engine score, in this order:
+ *
+ *   1. Shipped source over tests. This is the OUTER key on purpose. Someone asking where
+ *      something lives wants the implementation; a test helper that happens to be a named
+ *      function is still a test. Ranking definitions first regardless of location put
+ *      `verifyJWTHelper` from the test suite above the library's own code.
+ *   2. Definitions over incidental bindings. A function/method/class/interface IS an
+ *      implementation; a constant or variable that merely mentions the name usually is
+ *      not — `const jwt = require('../')` is a binding, not an answer. File nodes rank
+ *      lowest: "the file is called verify.js" does not answer "where is verify implemented".
+ *
+ * Both are preferences, not filters: nothing is dropped, so a symbol that only exists in
+ * a test file is still findable. Ties fall through to the engine score and then to
+ * discovery order, so the result stays deterministic.
+ */
+const DEFINITION_KINDS = new Set([
+  "function", "method", "class", "interface", "type", "enum", "struct", "trait", "component", "route",
+]);
+
+/** Path segments that mark a file as tests or fixtures rather than shipped source. */
+const TEST_PATH = /(^|\/)(tests?|__tests__|spec|specs|e2e|fixtures?|benchmarks?|examples?)(\/|$)|\.(test|spec)\.[cm]?[jt]sx?$/i;
+
+export function isTestPath(filePath: string): boolean {
+  return TEST_PATH.test(filePath);
+}
+
+/** Higher is better. Kept small and explicit so ordering is explainable from the value. */
+export function codeHitTier(node: CodeGraphNode): number {
+  const kind = node.kind.toLowerCase();
+  const isDefinition = DEFINITION_KINDS.has(kind);
+  const isFile = kind === "file";
+  const inSource = !isTestPath(node.filePath);
+  // Source beats test first, then definition beats binding, then file nodes last.
+  const rank = isDefinition ? 2 : isFile ? 0 : 1;
+  return (inSource ? 3 : 0) + rank;
+}
+
+function rankCodeHits<T extends { node: CodeGraphNode; score: number | null }>(hits: T[], limit: number): T[] {
+  return hits
+    .map((hit, index) => ({ hit, index, tier: codeHitTier(hit.node) }))
+    .sort((a, b) => b.tier - a.tier || (b.hit.score ?? 0) - (a.hit.score ?? 0) || a.index - b.index)
+    .slice(0, limit)
+    .map((x) => x.hit);
+}
+
 /** `file#Symbol:start-end` — stable enough to re-open the exact definition. */
 function codeLocation(node: CodeGraphNode): string {
   const span =
@@ -267,7 +320,9 @@ export class CodeRetriever {
     if (!instance) return { kind: "unavailable" };
 
     if (request.operation === "search") {
-      const hits = await searchSymbols(instance, request.query, request.perGraphLimit);
+      // The bridge over-fetches; ranking and the per-graph cut happen here.
+      const pool = await searchSymbols(instance, request.query, request.perGraphLimit);
+      const hits = rankCodeHits(pool, request.perGraphLimit);
       return { kind: "ok", items: hits.map((h) => ({ node: h.node, score: h.score })) };
     }
 

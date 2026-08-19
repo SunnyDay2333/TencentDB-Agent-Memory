@@ -258,6 +258,14 @@ function unwrapNode(raw: unknown): { node: CodeGraphNode | null; wrapper: Record
   return { node: toNode(w.node ?? raw), wrapper: w };
 }
 
+/**
+ * How many candidates to gather per graph before the caller ranks them. The engine's own
+ * ordering is name-similarity only, so a pool is needed for any preference to act on.
+ */
+const SEARCH_OVERFETCH = 6;
+/** Absolute ceiling on that pool, so a huge repository cannot flood memory. */
+const SEARCH_POOL_CAP = 300;
+
 /** Words too generic to be worth a separate symbol lookup. */
 const CODE_QUERY_STOP_WORDS = new Set([
   "the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are",
@@ -295,6 +303,11 @@ export async function searchSymbols(
   query: string,
   limit: number,
 ): Promise<CodeGraphSearchHit[]> {
+  // Collect well beyond `limit` before ranking. The engine orders by name similarity
+  // alone, which on a real repository puts a `const jwt = require('../')` line from every
+  // test file ahead of the implementation. Slicing at `limit` here would throw the useful
+  // candidates away before anything could prefer them; the caller ranks and cuts.
+  const poolLimit = Math.min(Math.max(limit * SEARCH_OVERFETCH, limit), SEARCH_POOL_CAP);
   const terms = codeQueryTerms(query);
   // Whole phrase first so its hits win ties; then each term, in query order.
   const attempts = [query, ...terms.filter((t) => t.toLowerCase() !== query.toLowerCase())];
@@ -322,7 +335,7 @@ export async function searchSymbols(
   return order
     .map((id) => best.get(id)!)
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-    .slice(0, limit);
+    .slice(0, poolLimit);
 }
 
 /** Resolve a symbol NAME to its definitions inside one graph. Empty when unknown. */
