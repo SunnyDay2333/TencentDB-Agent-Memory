@@ -289,6 +289,12 @@ query
 `line` / `signature` / `code_graph_id`，`location` 形如 `src/auth.ts#validateJwtToken:4-8`，
 可直接定位到定义。Wiki 与代码共用同一个 `KnowledgeEvidence` 信封、同一个 reranker、同一套 stats。
 
+**真实环境验证结果**（10 个真实公开仓库，9–500 文件 / 58–6171 节点每图，见
+`scripts/acceptance/phase2a-live-code-eval.json`）：Repository Recall@1 = Recall@3 = 1.00，
+证据命中率 1.00，平均只打开 1.25 / 10 个 CodeGraph，routing fallback 仅出现在故意设计的
+歧义 query 上，平均总延迟 7.3ms。抽样证据与克隆下来的源码逐行核对一致；同名符号（`parse`
+同时存在于 4 个仓库）各自归属正确，未串仓。
+
 > **本阶段做到哪一步**：它把**多个独立图的查询结果拼在一起**，而**不是把图连起来**。
 > `callers` / `callees` 一律在**单个仓库自己的图内**解析后再汇总：两个仓库都有 `UserService`
 > 会产生两条各自归属的结果，**不会**被拼成一条跨仓调用链——那条边在数据里根本不存在。
@@ -299,14 +305,19 @@ query
 > node 映射为空，要产出诚实的证据还需额外解析；而「repository-local impact」这个说法
 > 很容易被 Agent 读成跨仓影响面。宁可少一个工具，也不要一个会被误解的工具。
 
-**代码检索的两个实现细节**（都来自真实索引上的验证）：
+**代码检索的四个实现细节**（都来自真实仓库上的验证）：
 
 1. 图是按**符号名**匹配的，所以"inventory reservation"这样的自然语言短语找不到
    `reserveInventory`。检索会同时搜整个短语和其中每个有意义的词，再按 node id 合并去重，
    整句命中排在前面——否则一个能用的问句会返回空。
-2. `callers` / `callees` 只带得出一个符号名，而 Profile 是**主题性**的（仓库名 / 描述 /
-   标签 / Wiki 标题），没有哪条写着 `initiateOrderRefund`。因此路由时会把标识符拆成词
-   （`initiate` `Order` `Refund`），符号查找本身仍用精确名字。
+2. Profile 是**主题性**的（仓库名 / 描述 / 标签 / Wiki 标题），没有哪条写着 `LRUCache`。
+   因此**任何单标识符 query**（search / callers / callees 都一样）在路由前会被拆成词
+   （`LRU` `Cache`），符号查找本身仍用精确名字。真实环境实测：`LRUCache` 直接查会退化成
+   兜底路由并错过仓库，拆词后一次命中 cache-service。短语 query 不受影响，不会被自己的词重复填充。
+3. 图的排序只看名字相似度，在真实仓库上会把每个测试文件顶部的 `const jwt = require('../')`
+   排到实现代码前面。因此检索会**超量取候选再排序**：先分「已发布源码 / 测试」，再分
+   「定义 / 附带绑定」，file 节点最后。两者都是**偏好而非过滤**——只存在于测试里的符号仍然搜得到。
+4. 一个 CodeGraph 被多个 Repository 绑定时只查询一次，但结果会归属到每个绑定它的 Repository。
 
 ### 代码检索服务端配置
 
