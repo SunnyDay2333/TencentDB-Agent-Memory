@@ -52,6 +52,24 @@ export interface KnowledgeClientConfig {
   timeoutMs?: number;
 }
 
+/**
+ * Default budget for a Knowledge Service call. Fine for metadata: those are local SQLite
+ * reads that answer in milliseconds.
+ */
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+/**
+ * Budget for a Workspace search.
+ *
+ * This is the one call that contains an LLM round trip — the global reranker — so it is
+ * not comparable to the metadata calls. It must be at least the Knowledge Service's own
+ * rerank budget (`KNOWLEDGE_WORKSPACE_RERANK_TIMEOUT_MS`, 45s by default) plus routing,
+ * retrieval and transport, or the Panel aborts a search the Knowledge Service is still
+ * legitimately working on and reports it upstream as a 502. Keeping the two numbers
+ * consistent is the point: the shorter one silently wins otherwise.
+ */
+const SEARCH_TIMEOUT_MS = 90_000;
+
 interface CoreEnvelope<T> {
   code: number;
   message?: string;
@@ -62,9 +80,9 @@ interface CoreEnvelope<T> {
 export class HttpKnowledgeClient implements KnowledgeClientPort {
   constructor(private readonly cfg: KnowledgeClientConfig) {}
 
-  private async post<T>(path: string, body: unknown): Promise<T> {
+  private async post<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs ?? 15_000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs ?? this.cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (this.cfg.authToken) headers.Authorization = `Bearer ${this.cfg.authToken}`;
@@ -363,12 +381,16 @@ export class HttpKnowledgeClient implements KnowledgeClientPort {
     workspaceId: string,
     input: WorkspaceSearchInput,
   ): Promise<WorkspaceSearchResult> {
-    return this.post('/v3/workspace/wiki/search', {
-      workspace_id: workspaceId,
-      query: input.query,
-      repository_ids: input.repository_ids,
-      limit: input.limit,
-      ...(input.debug ? { debug: true } : {}),
-    });
+    return this.post(
+      '/v3/workspace/wiki/search',
+      {
+        workspace_id: workspaceId,
+        query: input.query,
+        repository_ids: input.repository_ids,
+        limit: input.limit,
+        ...(input.debug ? { debug: true } : {}),
+      },
+      SEARCH_TIMEOUT_MS,
+    );
   }
 }

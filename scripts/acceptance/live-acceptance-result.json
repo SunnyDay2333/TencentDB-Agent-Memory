@@ -1,0 +1,214 @@
+{
+  "generated_at": "2026-08-19T08:34:07.772Z",
+  "panel_base_url": "http://127.0.0.1:8125/api/v1/knowledge",
+  "knowledge_base_url": "http://127.0.0.1:8424/v3",
+  "workspace_id": "ws-e8gsexlc",
+  "summary": {
+    "repository_count": 12,
+    "query_count": 6,
+    "repository_recall_at_1": 0.8333333333333334,
+    "repository_recall_at_3": 1,
+    "mean_selected_repositories": 1.6666666666666667,
+    "mean_searched_wikis": 1.6666666666666667,
+    "evidence_from_expected_repository_rate": 1,
+    "evidence_exact_title_match_rate": 0.6666666666666666,
+    "routing_fallback_rate": 0,
+    "partial_failure_rate": 0,
+    "llm_rerank_rate": 1,
+    "mean_routing_latency_ms": 0.6666666666666666,
+    "mean_retrieval_latency_ms": 2.6666666666666665,
+    "mean_rerank_latency_ms": 3874.5,
+    "mean_total_latency_ms": 3882.1666666666665
+  },
+  "per_query": [
+    {
+      "query": "JWT token validation",
+      "expected_repositories": [
+        "auth-service",
+        "gateway"
+      ],
+      "selected_repositories": [
+        "auth-service",
+        "gateway"
+      ],
+      "repository_recall_at_1": 0.5,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "JWT token validation",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": true,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 2,
+      "searched_wiki_count": 2,
+      "failed_wiki_count": 0,
+      "candidate_count": 13,
+      "returned_count": 13,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 0,
+      "retrieval_latency_ms": 3,
+      "rerank_latency_ms": 4572,
+      "total_latency_ms": 4579
+    },
+    {
+      "query": "refund processing after order cancellation",
+      "expected_repositories": [
+        "order-service",
+        "payment-service"
+      ],
+      "selected_repositories": [
+        "order-service",
+        "payment-service"
+      ],
+      "repository_recall_at_1": 0.5,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "Refund processing",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": true,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 2,
+      "searched_wiki_count": 2,
+      "failed_wiki_count": 0,
+      "candidate_count": 11,
+      "returned_count": 11,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 1,
+      "retrieval_latency_ms": 3,
+      "rerank_latency_ms": 4016,
+      "total_latency_ms": 4023
+    },
+    {
+      "query": "inventory reservation ledger",
+      "expected_repositories": [
+        "inventory-service"
+      ],
+      "selected_repositories": [
+        "inventory-service"
+      ],
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "Inventory reservation ledger",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": true,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 1,
+      "searched_wiki_count": 1,
+      "failed_wiki_count": 0,
+      "candidate_count": 7,
+      "returned_count": 7,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 1,
+      "retrieval_latency_ms": 2,
+      "rerank_latency_ms": 3538,
+      "total_latency_ms": 3550
+    },
+    {
+      "query": "email notification delivery",
+      "expected_repositories": [
+        "notification-service"
+      ],
+      "selected_repositories": [
+        "notification-service"
+      ],
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "Email template rendering",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": false,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 1,
+      "searched_wiki_count": 1,
+      "failed_wiki_count": 0,
+      "candidate_count": 5,
+      "returned_count": 5,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 1,
+      "retrieval_latency_ms": 2,
+      "rerank_latency_ms": 1925,
+      "total_latency_ms": 1931
+    },
+    {
+      "query": "ranking model serving",
+      "expected_repositories": [
+        "recommendation-service"
+      ],
+      "selected_repositories": [
+        "recommendation-service"
+      ],
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "Ranking model serving",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": false,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 1,
+      "searched_wiki_count": 1,
+      "failed_wiki_count": 0,
+      "candidate_count": 5,
+      "returned_count": 5,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 1,
+      "retrieval_latency_ms": 2,
+      "rerank_latency_ms": 2327,
+      "total_latency_ms": 2334
+    },
+    {
+      "query": "canary rollout and rollback",
+      "expected_repositories": [
+        "deployment-service"
+      ],
+      "selected_repositories": [
+        "deployment-service",
+        "auth-service",
+        "common-sdk"
+      ],
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_expected": "Canary rollout",
+      "evidence_from_expected_repository": true,
+      "evidence_exact_title_match": true,
+      "evidence_all_traceable": true,
+      "workspace_repository_count": 12,
+      "selected_repository_count": 3,
+      "searched_wiki_count": 3,
+      "failed_wiki_count": 0,
+      "candidate_count": 21,
+      "returned_count": 20,
+      "routing_fallback": false,
+      "partial": false,
+      "ranking_source": "llm",
+      "routing_latency_ms": 0,
+      "retrieval_latency_ms": 4,
+      "rerank_latency_ms": 6869,
+      "total_latency_ms": 6876
+    }
+  ],
+  "stability": {
+    "query": "JWT token validation",
+    "runs": 3,
+    "routing_deterministic": true,
+    "evidence_order_identical": false
+  },
+  "baseline_exhaustive": {
+    "selected_repository_count": 12,
+    "workspace_repository_count": 12
+  },
+  "tools_call_routed": {
+    "selected_repository_count": 2,
+    "workspace_repository_count": 12
+  },
+  "failures": []
+}
