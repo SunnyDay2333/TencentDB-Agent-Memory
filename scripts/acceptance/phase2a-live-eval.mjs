@@ -1,7 +1,12 @@
 /** Phase 2A live routing evaluation + provenance check against real cloned source. */
 import { writeFileSync } from "node:fs";
-const KS = "http://127.0.0.1:8424/v3";
+const KS = (process.env.KNOWLEDGE_BASE_URL || "http://127.0.0.1:8424/v3").replace(/\/$/, "");
 const WS = process.env.WS;
+const serviceId = process.env.TDAI_SERVICE_ID;
+const outputPath = process.env.OUT || "/tmp/p2a-eval.json";
+const prefix = process.env.PREFIX || "P2A Live";
+if (!WS) throw new Error("WS is required");
+if (!serviceId) throw new Error("TDAI_SERVICE_ID is required");
 
 const CASES = [
   // exact symbol
@@ -24,12 +29,12 @@ const CASES = [
 
 async function post(path, body) {
   const res = await fetch(`${KS}${path}`, { method: "POST",
-    headers: { "content-type": "application/json", "x-tdai-service-id": "default" }, body: JSON.stringify(body) });
+    headers: { "content-type": "application/json", "x-tdai-service-id": serviceId }, body: JSON.stringify(body) });
   const env = await res.json();
   if (!res.ok || env.code !== 0) throw new Error(`${path}: ${env.code} ${env.message}`);
   return env.data;
 }
-const short = (n) => n.replace("P2A Live · ", "");
+const short = (n) => n.replace(`${prefix} · `, "");
 const recallAtK = (got, want, k) => want.length === 0 ? null
   : want.filter((w) => got.slice(0, k).includes(w)).length / want.length;
 
@@ -69,4 +74,4 @@ const summary = {
   mean_total_latency_ms: meanAll((p) => p.stats.total_latency_ms),
 };
 console.log("summary:", JSON.stringify(summary, null, 1));
-writeFileSync(process.env.OUT, JSON.stringify({ workspace_id: WS, summary, per_query: per }, null, 2));
+writeFileSync(outputPath, JSON.stringify({ workspace_id: WS, summary, per_query: per }, null, 2));

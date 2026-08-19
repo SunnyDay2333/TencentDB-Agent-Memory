@@ -7,6 +7,9 @@ const serviceId = process.env.TDAI_SERVICE_ID;
 const teamId = process.env.TDAI_TEAM_ID;
 const userKey = process.env.TDAI_USER_KEY;
 const prefix = process.env.PREFIX || "P2A Live";
+for (const [name, value] of Object.entries({ TDAI_SERVICE_ID: serviceId, TDAI_TEAM_ID: teamId, TDAI_USER_KEY: userKey })) {
+  if (!value) throw new Error(`${name} is required`);
+}
 
 /** Real, topically distinct public repositories. Small enough to clone+index quickly. */
 export const REPOS = [
@@ -76,6 +79,15 @@ async function main() {
       });
     }
     const cgId = cg.code_graph_id || cg.knowledge_id;
+    // Creating a CodeGraph does not attach it to the logical Repository. Retrieval only
+    // follows explicit Repository↔asset bindings, so omitting this step leaves the
+    // Workspace with ten repositories but zero searchable graphs on a clean run.
+    await post("/workspace/asset/bind", {
+      team_id: teamId,
+      repository_id: repo.repository_id,
+      asset_type: "code_graph",
+      asset_id: cgId,
+    });
     out.push({ key: spec.key, repository_id: repo.repository_id, code_graph_id: cgId, url: spec.url, branch: spec.branch });
     console.log(`  ${spec.key}: repo=${repo.repository_id} cg=${cgId}`);
   }

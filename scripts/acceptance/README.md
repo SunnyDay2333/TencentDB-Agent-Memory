@@ -58,8 +58,14 @@ and retrieval through the production Knowledge Service API.
 TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
   OUT=/tmp/p2a-live.json node scripts/acceptance/phase2a-live-setup.mjs
 
-WS=<workspace-id> OUT=/tmp/p2a-eval.json node scripts/acceptance/phase2a-live-eval.mjs
+TDAI_SERVICE_ID=<instance-id> WS=<workspace-id> OUT=/tmp/p2a-eval.json \
+  node scripts/acceptance/phase2a-live-eval.mjs
 ```
+
+The setup explicitly binds every created CodeGraph to its logical Repository; creating
+the two resources alone is not enough for Workspace retrieval. Set
+`KNOWLEDGE_BASE_URL` when the Knowledge Service is not at `http://127.0.0.1:8424/v3`.
+If setup uses a custom `PREFIX`, pass the same value to evaluation.
 
 The setup script uses `auth0/node-jsonwebtoken`, `senchalabs/connect`, `colinhacks/zod`,
 `tim-kos/node-retry`, `isaacs/node-lru-cache`, `pinojs/pino`, `tj/commander.js`,
