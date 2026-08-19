@@ -590,6 +590,20 @@ export class SqliteWorkspaceStore implements IWorkspaceStore {
       .map(mapAssetBinding);
   }
 
+  /** Every live repository across all tenants. Restart-time maintenance only. */
+  listAllRepositoryRefs(): Array<{ service_id: string; repository_id: string }> {
+    return this.db
+      .select({
+        serviceId: knowledgeRepository.serviceId,
+        repositoryId: knowledgeRepository.repositoryId,
+      })
+      .from(knowledgeRepository)
+      .where(isNull(knowledgeRepository.deletedAt))
+      .orderBy(asc(knowledgeRepository.serviceId), asc(knowledgeRepository.repositoryId))
+      .all()
+      .map((r) => ({ service_id: r.serviceId, repository_id: r.repositoryId }));
+  }
+
   /**
    * Reverse lookup: repositories binding one asset. The join to `knowledge_repository`
    * re-applies the service filter and drops deleted repositories, so a caller can never

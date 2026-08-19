@@ -152,6 +152,46 @@ export class RepositoryProfileService {
     return refreshed;
   }
 
+  /**
+   * Build profiles for repositories that have none.
+   *
+   * Why this exists: creating the profile tables does not populate them. A database that
+   * predates the routing feature has repositories but no profiles, and a repository with
+   * no profile can never win a lexical match — so EVERY query on its workspace silently
+   * degrades to the deterministic fallback. The degradation is honestly reported in
+   * `stats.routing_fallback`, but nothing repairs it, so a deployment would sit in
+   * permanent fallback until someone hand-refreshed each repository.
+   *
+   * Runs at startup, in the background, alongside the existing wiki / code-graph restore
+   * work. Idempotent by construction: it only touches repositories with no profile, so a
+   * second run after a complete first run does nothing. Best-effort per repository — one
+   * broken repository must not stop the rest of the backfill.
+   */
+  async backfillMissingProfiles(): Promise<{ scanned: number; built: number; failed: number }> {
+    const refs = this.workspaceStore.listAllRepositoryRefs();
+    const profiled = this.profileStore.listProfiledRepositoryIds();
+    const missing = refs.filter((ref) => !profiled.has(ref.repository_id));
+
+    let built = 0;
+    let failed = 0;
+    for (const ref of missing) {
+      try {
+        if (await this.refresh(ref.service_id, ref.repository_id)) built++;
+      } catch (err) {
+        failed++;
+        log.warn(
+          `profile backfill failed for ${ref.repository_id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (missing.length > 0) {
+      log.info(
+        `profile backfill: ${built} built, ${failed} failed, ${refs.length} repositories scanned`,
+      );
+    }
+    return { scanned: refs.length, built, failed };
+  }
+
   /** Drop a repository's profile. Called when the repository itself is deleted. */
   remove(serviceId: string, repositoryId: string): void {
     this.profileStore.remove(serviceId, repositoryId);

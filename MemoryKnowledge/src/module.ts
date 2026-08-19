@@ -263,6 +263,16 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     queue: sharedQueue,
     logger: { info: log.info.bind(log), warn: log.warn.bind(log), error: log.error.bind(log) },
     callbackConfig,
+    // A completed ingest changes the page titles that repository routing is built from,
+    // so every repository binding this wiki needs its profile rebuilt. Fire-and-forget:
+    // the wiki is already `ready`, and a stale routing index must not fail an ingest.
+    onWikiIndexed: (serviceId, wikiId) => {
+      void repositoryProfileService?.refreshForWiki(serviceId, wikiId).catch((err: unknown) => {
+        log.warn(
+          `[workspace] profile refresh after ingest failed for ${wikiId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    },
   });
   const cgService = new CodeGraphService({
     store,
@@ -375,6 +385,22 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
       }
     } catch (err) {
       log.warn(`[wiki] restore scan failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    // Routing profiles: a database that predates the routing feature has repositories but
+    // no profiles, and a repository with no profile can never win a lexical match — the
+    // whole workspace would sit in permanent routing fallback. Backfill runs last so the
+    // wiki indexes above are already registered and page titles are readable.
+    try {
+      const report = await repositoryProfileService.backfillMissingProfiles();
+      if (report.built > 0 || report.failed > 0) {
+        log.info(
+          `[workspace] profile backfill: built ${report.built}, failed ${report.failed}, scanned ${report.scanned}`,
+        );
+      }
+    } catch (err) {
+      log.warn(
+        `[workspace] profile backfill scan failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   })();
 

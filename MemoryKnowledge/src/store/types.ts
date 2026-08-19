@@ -361,6 +361,16 @@ export interface IWorkspaceStore {
   unbindAsset(repositoryId: string, assetType: RepositoryAssetType, assetId: string): boolean;
   listRepositoryAssets(repositoryId: string, assetType?: RepositoryAssetType): RepositoryAssetBindingRow[];
   /**
+   * Every live repository across ALL tenants, as (service_id, repository_id).
+   *
+   * Restart-time maintenance only — the same category as `listSyncedWikis()`. It exists
+   * so a startup task can find repositories whose routing profile is missing (a database
+   * that predates the profile feature has rows but no profiles) without a per-tenant
+   * scan. Callers must re-scope by `service_id` before touching anything.
+   */
+  listAllRepositoryRefs(): Array<{ service_id: string; repository_id: string }>;
+
+  /**
    * Reverse lookup: which repositories bind this asset. One wiki can be bound by many
    * repositories, so an asset-side change (ingest, delete) has to fan back out to all of
    * them. Service-scoped through the repository rows.
