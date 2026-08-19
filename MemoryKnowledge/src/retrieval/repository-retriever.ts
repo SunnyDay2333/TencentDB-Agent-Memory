@@ -115,6 +115,7 @@ export class LexicalRepositoryRetriever implements RepositoryRetriever {
     if (params.repositoryIds.length === 0) return [];
 
     const hits = this.profileStore.search({
+      serviceId: params.serviceId,
       repositoryIds: params.repositoryIds,
       query: params.query,
       limit,

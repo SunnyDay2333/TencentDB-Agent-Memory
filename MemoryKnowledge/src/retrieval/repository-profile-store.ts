@@ -42,11 +42,25 @@ export interface IRepositoryProfileStore {
    * unknown id.
    */
   remove(serviceId: string, repositoryId: string): void;
+
   /**
-   * Lexical search restricted to `repositoryIds` (a Workspace's membership).
-   * Returns at most `limit` hits, best first. An empty/unmatched query returns [].
+   * Repository ids that already have a profile, across all tenants.
+   *
+   * Restart-time maintenance only: the backfill needs to know what is MISSING, and
+   * asking once beats one existence query per repository. Ids are opaque and globally
+   * unique, so returning them un-scoped leaks nothing an id holder does not already have.
+   */
+  listProfiledRepositoryIds(): Set<string>;
+  /**
+   * Lexical search restricted to `repositoryIds` (a Workspace's membership) AND to one
+   * tenant. Returns at most `limit` hits, best first. An empty/unmatched query returns [].
+   *
+   * The `serviceId` filter is defence in depth: callers already pass ids that came out of
+   * a service-scoped workspace expansion, but the FTS table carries no tenant column of
+   * its own, so scoping is enforced here rather than trusted from above.
    */
   search(params: {
+    serviceId: string;
     repositoryIds: string[];
     query: string;
     limit: number;
@@ -139,6 +153,16 @@ export class SqliteRepositoryProfileStore implements IRepositoryProfileStore {
     tx();
   }
 
+  listProfiledRepositoryIds(): Set<string> {
+    return new Set(
+      this.db
+        .select({ repositoryId: knowledgeRepositoryProfile.repositoryId })
+        .from(knowledgeRepositoryProfile)
+        .all()
+        .map((r) => r.repositoryId),
+    );
+  }
+
   get(serviceId: string, repositoryId: string): RepositoryProfile | null {
     const row = this.db
       .select()
@@ -195,23 +219,33 @@ export class SqliteRepositoryProfileStore implements IRepositoryProfileStore {
    * keeps `limit` meaningful — otherwise the top-N could be entirely other workspaces'
    * repositories and this workspace would look like it had no match at all.
    */
-  search(params: { repositoryIds: string[]; query: string; limit: number }): ProfileLexicalHit[] {
+  search(params: {
+    serviceId: string;
+    repositoryIds: string[];
+    query: string;
+    limit: number;
+  }): ProfileLexicalHit[] {
     if (params.repositoryIds.length === 0 || params.limit <= 0) return [];
     const expr = buildMatchExpression(params.query);
     if (!expr) return [];
 
+    // The join to `knowledge_repository_profile` is what applies the tenant filter: the
+    // FTS table has no service_id of its own, so a profile row is the only place the
+    // owning service is recorded.
     const placeholders = params.repositoryIds.map(() => "?").join(",");
     const rows = this.raw
       .prepare(
-        `SELECT repository_id,
+        `SELECT f.repository_id AS repository_id,
                 bm25(knowledge_repository_profile_fts, 0.0, ${FTS_WEIGHTS.name}, ${FTS_WEIGHTS.description}, ${FTS_WEIGHTS.tags}, ${FTS_WEIGHTS.wiki}) AS score
-           FROM knowledge_repository_profile_fts
+           FROM knowledge_repository_profile_fts f
+           JOIN knowledge_repository_profile p ON p.repository_id = f.repository_id
           WHERE knowledge_repository_profile_fts MATCH ?
-            AND repository_id IN (${placeholders})
+            AND p.service_id = ?
+            AND f.repository_id IN (${placeholders})
           ORDER BY score
           LIMIT ?`,
       )
-      .all(expr, ...params.repositoryIds, params.limit) as Array<{
+      .all(expr, params.serviceId, ...params.repositoryIds, params.limit) as Array<{
       repository_id: string;
       score: number;
     }>;
