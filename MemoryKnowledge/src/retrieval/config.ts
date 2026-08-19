@@ -63,6 +63,29 @@ export interface RerankConfig {
   snippetChars: number;
 }
 
+export interface CodeRetrievalConfig {
+  /** Parallel code-graph queries in flight. Shared capacity → server-owned. */
+  concurrency: number;
+  /** Per-graph wall-clock budget. A slow graph degrades to a failure, never a hang. */
+  timeoutMs: number;
+  /** Candidates taken from each graph before reranking. */
+  perGraphLimit: number;
+  /** Default evidence count returned to the caller. */
+  defaultLimit: number;
+  /** Ceiling on the caller's `limit`. */
+  maxLimit: number;
+  /**
+   * Whether code candidates are reranked by the LLM at all.
+   *
+   * Off by default, deliberately. A symbol hit is a name, a signature and maybe a
+   * docstring — far less text for a model to judge than a wiki paragraph — while the
+   * candidate count is typically higher. The graph's own relevance ordering is already
+   * decent, so the first version keeps the deterministic ordering and lets an operator
+   * opt in rather than paying LLM latency on every code query by default.
+   */
+  rerankEnabled: boolean;
+}
+
 export interface RepositoryProfileConfig {
   /** Bound wiki names kept in the profile. */
   maxWikiTitles: number;
@@ -75,6 +98,7 @@ export interface RepositoryProfileConfig {
 export interface WorkspaceRetrievalConfig {
   routing: RepositoryRoutingConfig;
   wiki: WikiRetrievalConfig;
+  code: CodeRetrievalConfig;
   rerank: RerankConfig;
   profile: RepositoryProfileConfig;
   /** Strategy used when the request does not name one. */
@@ -127,6 +151,12 @@ export const WORKSPACE_RETRIEVAL_DEFAULTS = {
   profileMaxWikiTitles: 20,
   profileMaxPageHints: 60,
   profileMaxSearchTextChars: 4_000,
+  codeConcurrency: 4,
+  codeTimeoutMs: 15_000,
+  codePerGraphLimit: 10,
+  codeResultLimit: 20,
+  codeMaxResultLimit: 200,
+  codeRerankEnabled: false,
 } as const;
 
 /**
@@ -189,6 +219,14 @@ export function resolveWorkspaceRetrievalConfig(
         80,
         4_000,
       ),
+    },
+    code: {
+      concurrency: envInt(env, "KNOWLEDGE_WORKSPACE_CODE_CONCURRENCY", d.codeConcurrency, 1, 32),
+      timeoutMs: envInt(env, "KNOWLEDGE_WORKSPACE_CODE_TIMEOUT_MS", d.codeTimeoutMs, 200, 120_000),
+      perGraphLimit: envInt(env, "KNOWLEDGE_WORKSPACE_CODE_PER_GRAPH_LIMIT", d.codePerGraphLimit, 1, 100),
+      defaultLimit: envInt(env, "KNOWLEDGE_WORKSPACE_CODE_RESULT_LIMIT", d.codeResultLimit, 1, 200),
+      maxLimit: envInt(env, "KNOWLEDGE_WORKSPACE_CODE_MAX_RESULT_LIMIT", d.codeMaxResultLimit, 1, 500),
+      rerankEnabled: envBool(env, "KNOWLEDGE_WORKSPACE_CODE_RERANK_ENABLED", d.codeRerankEnabled),
     },
     profile: {
       maxWikiTitles: envInt(

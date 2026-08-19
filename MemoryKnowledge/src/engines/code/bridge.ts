@@ -178,6 +178,163 @@ export async function executeTool(
   return { text, isError };
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+//  Structured queries
+// ═══════════════════════════════════════════════════════════════════════
+
+/**
+ * Why these exist alongside `executeTool`.
+ *
+ * `executeTool` returns the MCP tool's *formatted markdown* — great for handing an Agent
+ * a single graph's answer, useless for aggregating several graphs: you cannot build
+ * evidence with a real `symbol` / `file` / `line` out of prose without regex-parsing a
+ * presentation format that is free to change.
+ *
+ * The underlying CodeGraph instance already exposes structured accessors. These wrappers
+ * put a typed, minimal surface on them so the retrieval layer never touches
+ * `instance.cg` directly and the engine itself stays untouched — the same role the rest
+ * of this bridge plays for open/index/sync.
+ */
+
+/** One symbol as the graph knows it. Field-for-field what the engine returns, narrowed. */
+export interface CodeGraphNode {
+  id: string;
+  kind: string;
+  name: string;
+  qualifiedName?: string;
+  filePath: string;
+  language?: string;
+  startLine?: number;
+  endLine?: number;
+  signature?: string;
+  docstring?: string;
+  isExported?: boolean;
+}
+
+/** A search hit: the symbol plus the engine's own relevance score. */
+export interface CodeGraphSearchHit {
+  node: CodeGraphNode;
+  /** Engine score. Comparable INSIDE one graph only — corpus statistics differ per repo. */
+  score: number | null;
+}
+
+/** A caller/callee: the related symbol plus how the graph justified the edge. */
+export interface CodeGraphRelation {
+  node: CodeGraphNode;
+  /** e.g. "calls", "references". Absent when the engine did not report one. */
+  edgeKind?: string;
+  /** Engine confidence in the resolution, when reported. */
+  confidence?: number;
+}
+
+/** Narrow an engine node object, tolerating fields this build does not populate. */
+function toNode(raw: unknown): CodeGraphNode | null {
+  if (!raw || typeof raw !== "object") return null;
+  const n = raw as Record<string, unknown>;
+  const id = typeof n.id === "string" ? n.id : null;
+  const name = typeof n.name === "string" ? n.name : null;
+  const filePath = typeof n.filePath === "string" ? n.filePath : null;
+  if (!id || !name || filePath === null) return null;
+  const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+  const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  return {
+    id,
+    name,
+    filePath,
+    kind: str(n.kind) ?? "symbol",
+    ...(str(n.qualifiedName) !== undefined ? { qualifiedName: str(n.qualifiedName)! } : {}),
+    ...(str(n.language) !== undefined ? { language: str(n.language)! } : {}),
+    ...(num(n.startLine) !== undefined ? { startLine: num(n.startLine)! } : {}),
+    ...(num(n.endLine) !== undefined ? { endLine: num(n.endLine)! } : {}),
+    ...(str(n.signature) !== undefined ? { signature: str(n.signature)! } : {}),
+    ...(str(n.docstring) !== undefined ? { docstring: str(n.docstring)! } : {}),
+    ...(typeof n.isExported === "boolean" ? { isExported: n.isExported } : {}),
+  };
+}
+
+/** Pull `{node, edge}` / `{node, score}` wrappers apart, tolerating a bare node. */
+function unwrapNode(raw: unknown): { node: CodeGraphNode | null; wrapper: Record<string, unknown> } {
+  const w = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return { node: toNode(w.node ?? raw), wrapper: w };
+}
+
+/**
+ * Symbol search inside ONE graph.
+ *
+ * `limit` is applied here, not passed down: the engine's second argument is not a limit
+ * (verified against a real index — asking for 1 still returned every match), so trusting
+ * it would silently return far more candidates than the caller budgeted for.
+ */
+export async function searchSymbols(
+  instance: CodeGraphInstance,
+  query: string,
+  limit: number,
+): Promise<CodeGraphSearchHit[]> {
+  const raw: unknown = await instance.cg.searchNodes(query);
+  if (!Array.isArray(raw)) return [];
+  const hits: CodeGraphSearchHit[] = [];
+  for (const entry of raw) {
+    const { node, wrapper } = unwrapNode(entry);
+    if (!node) continue;
+    hits.push({ node, score: typeof wrapper.score === "number" ? wrapper.score : null });
+    if (hits.length >= limit) break;
+  }
+  return hits;
+}
+
+/** Resolve a symbol NAME to its definitions inside one graph. Empty when unknown. */
+export async function findSymbolsByName(
+  instance: CodeGraphInstance,
+  symbol: string,
+): Promise<CodeGraphNode[]> {
+  const raw: unknown = await instance.cg.getNodesByName(symbol);
+  if (!Array.isArray(raw)) return [];
+  return raw.map((e) => unwrapNode(e).node).filter((n): n is CodeGraphNode => n !== null);
+}
+
+/** Shared shape for the two relation queries — they differ only in direction. */
+async function relations(
+  instance: CodeGraphInstance,
+  method: "getCallers" | "getCallees",
+  nodeId: string,
+  limit: number,
+): Promise<CodeGraphRelation[]> {
+  const raw: unknown = await instance.cg[method](nodeId);
+  if (!Array.isArray(raw)) return [];
+  const out: CodeGraphRelation[] = [];
+  for (const entry of raw) {
+    const { node, wrapper } = unwrapNode(entry);
+    if (!node) continue;
+    const edge = (wrapper.edge && typeof wrapper.edge === "object" ? wrapper.edge : {}) as Record<string, unknown>;
+    const meta = (edge.metadata && typeof edge.metadata === "object" ? edge.metadata : {}) as Record<string, unknown>;
+    out.push({
+      node,
+      ...(typeof edge.kind === "string" ? { edgeKind: edge.kind } : {}),
+      ...(typeof meta.confidence === "number" ? { confidence: meta.confidence } : {}),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Symbols that call `nodeId`. WITHIN ONE GRAPH — never across repositories. */
+export async function getCallersOf(
+  instance: CodeGraphInstance,
+  nodeId: string,
+  limit: number,
+): Promise<CodeGraphRelation[]> {
+  return relations(instance, "getCallers", nodeId, limit);
+}
+
+/** Symbols `nodeId` calls. WITHIN ONE GRAPH — never across repositories. */
+export async function getCalleesOf(
+  instance: CodeGraphInstance,
+  nodeId: string,
+  limit: number,
+): Promise<CodeGraphRelation[]> {
+  return relations(instance, "getCallees", nodeId, limit);
+}
+
 /**
  * 获取索引统计信息。
  */

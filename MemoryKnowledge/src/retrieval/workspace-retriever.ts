@@ -37,8 +37,14 @@ import type { KnowledgeEvidence, WikiEvidenceMetadata } from "./evidence.js";
 import type { RetrievalMode, WorkspaceRetrievalConfig } from "./config.js";
 import type { EvidenceReranker } from "./reranker.js";
 import { FallbackEvidenceReranker } from "./reranker.js";
-import type { RepositoryCandidate, RepositoryRetriever } from "./repository-retriever.js";
-import { ExhaustiveRepositoryRetriever } from "./repository-retriever.js";
+import type { RepositoryRetriever } from "./repository-retriever.js";
+import {
+  routeWorkspace,
+  toSelectedRepositories,
+  clampInt,
+  withTimeout,
+  type SelectedRepository,
+} from "./workspace-routing.js";
 
 /** Why one wiki produced no evidence. Never silently dropped. */
 export type WikiFailureReason = "not_found" | "not_ready" | "error" | "timeout";
@@ -62,13 +68,7 @@ export interface RepositoryGroup {
   result_indexes: number[];
 }
 
-/** One selected repository, echoed back under `debug` so a routing decision is auditable. */
-export interface SelectedRepository {
-  repository_id: string;
-  repository_name: string;
-  routing_score: number;
-  matched_fields?: string[];
-}
+export type { SelectedRepository } from "./workspace-routing.js";
 
 /**
  * Search statistics.
@@ -178,33 +178,6 @@ export interface WorkspaceRetrieverOptions {
   now?: () => number;
 }
 
-function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(Math.max(Math.trunc(value), min), max);
-}
-
-/** Run `task`, resolving to a timeout marker if it outlives `ms`. */
-async function withTimeout<T>(
-  task: () => Promise<T>,
-  ms: number,
-): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean; error?: string }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeout = new Promise<{ ok: false; timedOut: true }>((resolve) => {
-      timer = setTimeout(() => resolve({ ok: false, timedOut: true }), ms);
-    });
-    const result = await Promise.race([
-      task().then((value) => ({ ok: true as const, value })),
-      timeout,
-    ]);
-    return result;
-  } catch (err) {
-    return { ok: false, timedOut: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 /** One (repository, wiki) pair that passed validation and is worth querying. */
 interface SearchTarget {
   repositoryId: string;
@@ -220,7 +193,6 @@ export class WorkspaceRetriever {
   private readonly assetStore: IKnowledgeStore;
   private readonly searchWiki: WikiSearchFn;
   private readonly repositoryRetriever: RepositoryRetriever;
-  private readonly exhaustiveRetriever = new ExhaustiveRepositoryRetriever();
   private readonly config: WorkspaceRetrievalConfig;
   private readonly rerankerFor: (serviceId: string) => EvidenceReranker;
   private readonly now: () => number;
@@ -249,49 +221,39 @@ export class WorkspaceRetriever {
     );
     const mode: RetrievalMode = params.retrievalMode ?? this.config.defaultMode;
 
-    const expanded = this.workspaceService.expandWorkspace(
-      params.serviceId,
-      params.workspaceId,
-      params.repositoryIds,
+    // ── 1. Expand + route. Shared with code retrieval so one question routes to the
+    //       same repositories whichever modality asks. ──
+    const routed = await routeWorkspace(
+      {
+        serviceId: params.serviceId,
+        workspaceId: params.workspaceId,
+        query: params.query,
+        ...(params.repositoryIds ? { repositoryIds: params.repositoryIds } : {}),
+        repositoryLimit,
+        mode,
+      },
+      {
+        workspaceService: this.workspaceService,
+        repositoryRetriever: this.repositoryRetriever,
+        config: this.config,
+        now: this.now,
+      },
     );
-    if (!expanded) return { kind: "workspace_not_found" };
-    if (expanded.unknownRepositoryIds.length > 0) {
-      // Searching a smaller set than asked for would look like "no evidence exists".
-      return { kind: "invalid_repository_ids", repositoryIds: expanded.unknownRepositoryIds };
+    if (routed.kind === "workspace_not_found") return { kind: "workspace_not_found" };
+    if (routed.kind === "invalid_repository_ids") {
+      return { kind: "invalid_repository_ids", repositoryIds: routed.repositoryIds };
     }
-
-    const { workspace, repositories } = expanded;
+    const {
+      workspace,
+      repositories,
+      candidates,
+      selected,
+      selectedIds,
+      scoreByRepository,
+      routingFallback,
+      routingLatencyMs,
+    } = routed.routing;
     const workspaceRepositoryCount = repositories.length;
-    const repositoryIds = repositories.map((r) => r.repository.repository_id);
-    const repositoryNames = new Map(
-      repositories.map((r) => [r.repository.repository_id, r.repository.name]),
-    );
-
-    // ── 1. Routing ──
-    const routingStart = this.now();
-    const retriever = mode === "exhaustive" ? this.exhaustiveRetriever : this.repositoryRetriever;
-    const candidates = await retriever.retrieve({
-      serviceId: params.serviceId,
-      workspaceId: params.workspaceId,
-      query: params.query,
-      limit: repositoryLimit,
-      repositoryIds,
-      repositoryNames,
-    });
-    const routingLatencyMs = this.now() - routingStart;
-
-    const selected =
-      mode === "exhaustive" ? candidates : candidates.slice(0, repositoryLimit);
-    const routingFallback =
-      mode === "routed" && selected.length > 0 && selected.every((c) => c.routingSource === "fallback");
-    const scoreByRepository = new Map(
-      selected.map((c) => [
-        c.repositoryId,
-        // In exhaustive mode no routing happened, so there is no routing score to report.
-        mode === "exhaustive" ? null : c.routingScore,
-      ]),
-    );
-    const selectedIds = new Set(selected.map((c) => c.repositoryId));
 
     // ── 2. Resolve wiki assets of the selected repositories ──
     const targets: SearchTarget[] = [];
@@ -480,19 +442,10 @@ export class WorkspaceRetriever {
         rerank_latency_ms: rerankLatencyMs,
         total_latency_ms: this.now() - startedAt,
       },
-      ...(params.debug ? { debug: { selected_repositories: toSelected(selected, mode) } } : {}),
+      ...(params.debug ? { debug: { selected_repositories: toSelectedRepositories(selected, mode) } } : {}),
     };
 
     return { kind: "ok", response };
   }
 }
 
-function toSelected(candidates: RepositoryCandidate[], mode: RetrievalMode): SelectedRepository[] {
-  return candidates.map((c) => ({
-    repository_id: c.repositoryId,
-    repository_name: c.repositoryName,
-    // Exhaustive mode ran no routing, so reporting a score would be a fiction.
-    routing_score: mode === "exhaustive" ? 0 : c.routingScore,
-    ...(c.matchedFields && c.matchedFields.length > 0 ? { matched_fields: c.matchedFields } : {}),
-  }));
-}

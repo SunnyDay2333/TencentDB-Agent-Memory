@@ -21,6 +21,7 @@ export type {
   WikiRetrievalConfig,
   RerankConfig,
   RepositoryProfileConfig,
+  CodeRetrievalConfig,
   RetrievalMode,
 } from "./config.js";
 
@@ -49,11 +50,36 @@ export type {
 } from "./repository-retriever.js";
 
 export { candidateId } from "./evidence.js";
+export { routeWorkspace, toSelectedRepositories } from "./workspace-routing.js";
+export type { WorkspaceRouting, WorkspaceRoutingOutcome } from "./workspace-routing.js";
+
+export { CodeRetriever, createInstancePoolLoader } from "./code-retriever.js";
+export type {
+  CodeRetrievalRequest,
+  CodeRetrievalResult,
+  CodeRetrieverOptions,
+  CodeGraphFailure,
+  CodeGraphFailureReason,
+  LoadCodeGraphFn,
+} from "./code-retriever.js";
+
+export { WorkspaceCodeSearchService } from "./workspace-code-search.js";
+export type {
+  WorkspaceCodeSearchParams,
+  WorkspaceCodeSearchOutcome,
+  WorkspaceCodeSearchResponse,
+  WorkspaceCodeSearchStats,
+  WorkspaceCodeSearchDebug,
+  WorkspaceCodeSearchOptions,
+  CodeRepositoryGroup,
+} from "./workspace-code-search.js";
 export type {
   KnowledgeEvidence,
   KnowledgeEvidenceSourceType,
   EvidenceRankingSource,
   WikiEvidenceMetadata,
+  CodeEvidenceMetadata,
+  CodeRetrievalOperation,
 } from "./evidence.js";
 
 export {

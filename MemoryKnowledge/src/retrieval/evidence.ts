@@ -57,7 +57,7 @@ export interface KnowledgeEvidence {
   /**
    * Stable, re-readable location:
    *   - wiki       → page ref / relative path (e.g. `wiki/concepts/indexing.md`)
-   *   - code_graph → `file#Symbol:start-end` (later phase)
+   *   - code_graph → `path/to/file.ts#Symbol:startLine-endLine`
    */
   location: string;
   /** Verbatim from the underlying engine — never LLM-authored. */
@@ -67,7 +67,12 @@ export interface KnowledgeEvidence {
   repository_score: number | null;
   /** 1-based rank inside its own asset. */
   local_rank: number;
-  /** Engine score; local diagnostic only. Null when the engine exposes none. */
+  /**
+   * The producing engine's own score — BM25 for wiki, the graph's relevance score for
+   * code. A LOCAL DIAGNOSTIC ONLY: scores come from one index's statistics, so they are
+   * not comparable across wikis, across repositories, or between the two modalities.
+   * Null when the engine exposes none.
+   */
   raw_score: number | null;
   /** Semantic rerank score. Null unless `ranking_source === "llm"`. */
   rerank_score: number | null;
@@ -77,6 +82,49 @@ export interface KnowledgeEvidence {
 
   metadata: Record<string, unknown>;
 }
+
+/**
+ * Code-specific `metadata` payload carried inside `KnowledgeEvidence`.
+ *
+ * There is deliberately no separate `CodeEvidence` type. Wiki and code answers differ in
+ * what they point AT, not in what a consumer has to do with them — both need repository
+ * provenance, a re-readable location and a verbatim snippet — so they share the envelope
+ * and differ only in `source_type` and this payload. One evidence pipeline, one reranker,
+ * one set of stats.
+ */
+export interface CodeEvidenceMetadata extends Record<string, unknown> {
+  code_graph_id: string;
+  /** Symbol name as the graph knows it. */
+  symbol: string;
+  /** `function` | `method` | `class` | `interface` | … whatever the language produced. */
+  symbol_type: string;
+  /** Fully-qualified name when the language has one (e.g. `AuthService::login`). */
+  qualified_name?: string;
+  /** Repository-relative path. */
+  file: string;
+  line?: number;
+  end_line?: number;
+  language?: string;
+  signature?: string;
+  /** Which query produced this item. */
+  operation: CodeRetrievalOperation;
+  /**
+   * ALWAYS `"repository"`. Callers/callees are resolved inside a single repository's
+   * graph; this service does not join graphs, so a relation never crosses a repository
+   * boundary. The field exists so that guarantee is visible in the payload rather than
+   * only in documentation.
+   */
+  scope: "repository";
+  /** For `callers`/`callees`: the symbol the relation was resolved against. */
+  related_to?: string;
+  /** Edge kind the graph reported for the relation (e.g. `calls`). */
+  edge_kind?: string;
+  /** Graph's confidence in resolving the relation, when it reported one. */
+  confidence?: number;
+}
+
+/** Code operations this phase supports. `impact` is deliberately absent — see the README. */
+export type CodeRetrievalOperation = "search" | "callers" | "callees";
 
 /** Wiki-specific `metadata` payload carried inside `KnowledgeEvidence`. */
 export interface WikiEvidenceMetadata extends Record<string, unknown> {
