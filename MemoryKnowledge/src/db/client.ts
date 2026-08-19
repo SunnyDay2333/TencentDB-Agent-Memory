@@ -282,6 +282,12 @@ export function migrate(_db: Db, raw: Database.Database): void {
 /**
  * One-way data migration: the ProjectCollection prototype becomes the Workspace model.
  *
+ * LEGACY NAMES BELOW ARE DELIBERATE. `knowledge_project_collection`,
+ * `knowledge_project`, `pc-` and `proj-` are the retired prototype's spellings and
+ * appear here (and only here, plus this migration's tests) because reading a database
+ * written by that build is the entire job. They are not part of the domain model —
+ * see `store/types.ts` for that — and must not be reintroduced anywhere else.
+ *
  *   knowledge_project_collection (`pc-…`)   → knowledge_workspace  (`ws-…`)
  *   knowledge_project            (`proj-…`) → knowledge_repository (`repo-…`)
  *   knowledge_collection_project           → knowledge_workspace_repository

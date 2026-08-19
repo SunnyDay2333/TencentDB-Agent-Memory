@@ -318,6 +318,10 @@ export class SqliteMetadataStore implements IMetadataStore {
   /**
    * 存量库：把 ProjectCollection 原型的资产类型 / 资产 ID 迁到 Workspace 命名。
    *
+   * 下面出现的 `project_collection` / `pc-` 是**已废弃的 legacy migration name**：
+   * 只因为要读旧库才存在于这里，不属于当前领域模型（见 metadata/types.ts 的 AssetType），
+   * 其它任何地方都不应再出现。
+   *
    *   asset_type  'project_collection' → 'workspace'
    *   asset_id    'pc-<suffix>'        → 'ws-<suffix>'（与 Knowledge Service 侧
    *                                     的 workspace_id 迁移用同一条规则，保证
