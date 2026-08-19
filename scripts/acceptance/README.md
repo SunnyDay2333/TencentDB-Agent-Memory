@@ -47,3 +47,27 @@ that the `exhaustive` baseline still opens every repository.
 The script never prints the user key. Assets are intentionally retained for WebUI and dsh
 verification; their default prefix is `RAG Phase1-2 Acceptance` (override with
 `ACCEPTANCE_PREFIX`).
+
+## 3. Phase 2A — cross-repository code retrieval, live
+
+Clones ten **real public repositories** through the production Panel API, indexes each
+with the production CodeGraph engine, binds them to a Workspace, then measures routing
+and retrieval through the production Knowledge Service API.
+
+```bash
+TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
+  OUT=/tmp/p2a-live.json node scripts/acceptance/phase2a-live-setup.mjs
+
+WS=<workspace-id> OUT=/tmp/p2a-eval.json node scripts/acceptance/phase2a-live-eval.mjs
+```
+
+The setup script uses `auth0/node-jsonwebtoken`, `senchalabs/connect`, `colinhacks/zod`,
+`tim-kos/node-retry`, `isaacs/node-lru-cache`, `pinojs/pino`, `tj/commander.js`,
+`iamkun/dayjs`, `uuidjs/uuid` and `handlebars-lang/handlebars.js` — genuinely distinct
+subject matter at real scale (9–500 files, 58–6171 nodes per graph), not single-function
+fixtures.
+
+The evaluation covers four query types with declared repository ground truth: exact
+symbol, natural-language, domain, and deliberately ambiguous. It reports Recall@1/@3,
+evidence hit rate, selectivity, routing-fallback rate and per-stage latency, and writes
+them as JSON. The last recorded run is checked in as `phase2a-live-code-eval.json`.

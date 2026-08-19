@@ -1,0 +1,1069 @@
+{
+  "workspace_id": "ws-86dpprsj",
+  "summary": {
+    "queries": 12,
+    "scored": 10,
+    "repository_recall_at_1": 1,
+    "repository_recall_at_3": 1,
+    "evidence_hit_rate": 1,
+    "mean_selected_repositories": 1.25,
+    "mean_searched_code_graphs": 1.25,
+    "workspace_code_graphs": 10,
+    "routing_fallback_rate": 0.08333333333333333,
+    "partial_failure_rate": 0,
+    "mean_routing_latency_ms": 0.6666666666666666,
+    "mean_code_retrieval_latency_ms": 5.166666666666667,
+    "mean_total_latency_ms": 7.333333333333333
+  },
+  "per_query": [
+    {
+      "q": "LRUCache",
+      "type": "exact-symbol",
+      "expect": [
+        "cache-service"
+      ],
+      "selected": [
+        "cache-service"
+      ],
+      "hitRepos": [
+        "cache-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 2,
+        "code_retrieval_latency_ms": 9,
+        "rerank_latency_ms": 1,
+        "total_latency_ms": 17
+      },
+      "sample": [
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "LRUCache",
+          "symbol_type": "class",
+          "qualified_name": "LRUCache",
+          "file": "src/index.ts",
+          "line": 1211,
+          "end_line": 3219,
+          "language": "typescript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts#LRUCache:1211-3219",
+          "snippet": "LRUCache — Default export, the thing you're using this module to get.\nThe `K` and `V` types define the key and value types, respectively. The\noptional `FC` type defines the type of the `context` object passed to\n`cache.fetch()` and `cache.memo()`.\nKeys and values **must not** be `null` or `undefined`.\nAll properties from the options object (with the exception of `max`,\n`maxSize`, `fetchMethod`, `memoMethod`, `dispose` and `disposeAfter`) are\nadded as normal public members. (The listed options are read-only getters.)\nChanging any of these will alter the defaults for subsequent method calls."
+        },
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "#clear",
+          "symbol_type": "method",
+          "qualified_name": "LRUCache::#clear",
+          "file": "src/index.ts",
+          "line": 3176,
+          "end_line": 3218,
+          "language": "typescript",
+          "signature": "(reason: LRUCache.DisposeReason)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts##clear:3176-3218",
+          "snippet": "#clear(reason: LRUCache.DisposeReason)"
+        },
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "#initializeTTLTracking",
+          "symbol_type": "method",
+          "qualified_name": "LRUCache::#initializeTTLTracking",
+          "file": "src/index.ts",
+          "line": 1599,
+          "end_line": 1711,
+          "language": "typescript",
+          "signature": "()",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts##initializeTTLTracking:1599-1711",
+          "snippet": "#initializeTTLTracking()"
+        }
+      ]
+    },
+    {
+      "q": "TokenExpiredError",
+      "type": "exact-symbol",
+      "expect": [
+        "auth-service"
+      ],
+      "selected": [
+        "auth-service"
+      ],
+      "hitRepos": [
+        "auth-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 3,
+        "reranked_candidate_count": 3,
+        "returned_count": 3,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 1,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 4
+      },
+      "sample": [
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "TokenExpiredError",
+          "symbol_type": "function",
+          "qualified_name": "TokenExpiredError",
+          "file": "lib/TokenExpiredError.js",
+          "line": 3,
+          "end_line": 7,
+          "language": "javascript",
+          "signature": "(message, expiredAt)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/TokenExpiredError.js#TokenExpiredError:3-7",
+          "snippet": "TokenExpiredError(message, expiredAt)"
+        },
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "TokenExpiredError",
+          "symbol_type": "constant",
+          "qualified_name": "TokenExpiredError",
+          "file": "verify.js",
+          "line": 3,
+          "end_line": 3,
+          "language": "javascript",
+          "signature": "= require('./lib/TokenExpiredError')",
+          "operation": "search",
+          "scope": "repository",
+          "location": "verify.js#TokenExpiredError:3",
+          "snippet": "TokenExpiredError= require('./lib/TokenExpiredError')"
+        },
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "TokenExpiredError.js",
+          "symbol_type": "file",
+          "qualified_name": "lib/TokenExpiredError.js",
+          "file": "lib/TokenExpiredError.js",
+          "line": 1,
+          "end_line": 13,
+          "language": "javascript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/TokenExpiredError.js#TokenExpiredError.js:1-13",
+          "snippet": "TokenExpiredError.js"
+        }
+      ]
+    },
+    {
+      "q": "createCommand",
+      "type": "exact-symbol",
+      "expect": [
+        "cli-admin"
+      ],
+      "selected": [
+        "cli-admin"
+      ],
+      "hitRepos": [
+        "cli-admin"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 0,
+        "code_retrieval_latency_ms": 5,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 6
+      },
+      "sample": [
+        {
+          "repo": "cli-admin",
+          "code_graph_id": "cg-2i9hqe14",
+          "symbol": "createCommand",
+          "symbol_type": "method",
+          "qualified_name": "Command::createCommand",
+          "file": "lib/command.js",
+          "line": 193,
+          "end_line": 195,
+          "language": "javascript",
+          "signature": "(name)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/command.js#createCommand:193-195",
+          "snippet": "createCommand(name) — Factory routine to create a new unattached command.\nSee .command() for creating an attached subcommand, which uses this routine to\ncreate the command. You can override createCommand to customise subcommands.\n@param {string} [name]\n@return {Command} new command"
+        },
+        {
+          "repo": "cli-admin",
+          "code_graph_id": "cg-2i9hqe14",
+          "symbol": "createCommand",
+          "symbol_type": "function",
+          "qualified_name": "createCommand",
+          "file": "index.js",
+          "line": 9,
+          "end_line": 9,
+          "language": "javascript",
+          "signature": "(name)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "index.js#createCommand:9",
+          "snippet": "createCommand(name)"
+        },
+        {
+          "repo": "cli-admin",
+          "code_graph_id": "cg-2i9hqe14",
+          "symbol": "createCommand",
+          "symbol_type": "method",
+          "qualified_name": "MyCommand::createCommand",
+          "file": "typings/index.test-d.ts",
+          "line": 510,
+          "end_line": 512,
+          "language": "typescript",
+          "signature": "(name?: string): MyCommand",
+          "operation": "search",
+          "scope": "repository",
+          "location": "typings/index.test-d.ts#createCommand:510-512",
+          "snippet": "createCommand(name?: string): MyCommand"
+        }
+      ]
+    },
+    {
+      "q": "JWT token validation",
+      "type": "natural",
+      "expect": [
+        "auth-service"
+      ],
+      "selected": [
+        "auth-service",
+        "validation-service"
+      ],
+      "hitRepos": [
+        "auth-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 2,
+        "selected_repository_count": 2,
+        "code_graph_binding_count": 2,
+        "unique_code_graph_count": 2,
+        "searched_code_graph_count": 2,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 20,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 12,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 15
+      },
+      "sample": [
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "TokenExpiredError",
+          "symbol_type": "function",
+          "qualified_name": "TokenExpiredError",
+          "file": "lib/TokenExpiredError.js",
+          "line": 3,
+          "end_line": 7,
+          "language": "javascript",
+          "signature": "(message, expiredAt)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/TokenExpiredError.js#TokenExpiredError:3-7",
+          "snippet": "TokenExpiredError(message, expiredAt)"
+        },
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "TokenExpiredError",
+          "symbol_type": "constant",
+          "qualified_name": "TokenExpiredError",
+          "file": "verify.js",
+          "line": 3,
+          "end_line": 3,
+          "language": "javascript",
+          "signature": "= require('./lib/TokenExpiredError')",
+          "operation": "search",
+          "scope": "repository",
+          "location": "verify.js#TokenExpiredError:3",
+          "snippet": "TokenExpiredError= require('./lib/TokenExpiredError')"
+        },
+        {
+          "repo": "auth-service",
+          "code_graph_id": "cg-m3bn62p9",
+          "symbol": "options_for_objects",
+          "symbol_type": "constant",
+          "qualified_name": "options_for_objects",
+          "file": "sign.js",
+          "line": 76,
+          "end_line": 84,
+          "language": "javascript",
+          "signature": "= [\n  'expiresIn',\n  'notBefore',\n  'noTimestamp',\n  'audience',\n  'issuer',\n  'subject',\n  'jwtid',\n]...",
+          "operation": "search",
+          "scope": "repository",
+          "location": "sign.js#options_for_objects:76-84",
+          "snippet": "options_for_objects= [\n  'expiresIn',\n  'notBefore',\n  'noTimestamp',\n  'audience',\n  'issuer',\n  'subject',\n  'jwtid',\n]..."
+        }
+      ]
+    },
+    {
+      "q": "lru cache eviction",
+      "type": "natural",
+      "expect": [
+        "cache-service"
+      ],
+      "selected": [
+        "cache-service"
+      ],
+      "hitRepos": [
+        "cache-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 6,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 8
+      },
+      "sample": [
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "LRUCache",
+          "symbol_type": "class",
+          "qualified_name": "LRUCache",
+          "file": "src/index.ts",
+          "line": 1211,
+          "end_line": 3219,
+          "language": "typescript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts#LRUCache:1211-3219",
+          "snippet": "LRUCache — Default export, the thing you're using this module to get.\nThe `K` and `V` types define the key and value types, respectively. The\noptional `FC` type defines the type of the `context` object passed to\n`cache.fetch()` and `cache.memo()`.\nKeys and values **must not** be `null` or `undefined`.\nAll properties from the options object (with the exception of `max`,\n`maxSize`, `fetchMethod`, `memoMethod`, `dispose` and `disposeAfter`) are\nadded as normal public members. (The listed options are read-only getters.)\nChanging any of these will alter the defaults for subsequent method calls."
+        },
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "clear",
+          "symbol_type": "method",
+          "qualified_name": "LRUCache::clear",
+          "file": "src/index.ts",
+          "line": 3173,
+          "end_line": 3175,
+          "language": "typescript",
+          "signature": "()",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts#clear:3173-3175",
+          "snippet": "clear() — Clear the cache entirely, throwing away all values."
+        },
+        {
+          "repo": "cache-service",
+          "code_graph_id": "cg-0rhvdkq7",
+          "symbol": "size",
+          "symbol_type": "method",
+          "qualified_name": "LRUCache::size",
+          "file": "src/index.ts",
+          "line": 1394,
+          "end_line": 1396,
+          "language": "typescript",
+          "signature": "(): LRUCache.Count",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/index.ts#size:1394-1396",
+          "snippet": "size(): LRUCache.Count — The number of items stored in the cache (read-only)"
+        }
+      ]
+    },
+    {
+      "q": "uuid generation",
+      "type": "natural",
+      "expect": [
+        "id-service"
+      ],
+      "selected": [
+        "id-service"
+      ],
+      "hitRepos": [
+        "id-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 0,
+        "code_retrieval_latency_ms": 3,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 4
+      },
+      "sample": [
+        {
+          "repo": "id-service",
+          "code_graph_id": "cg-l82by1z1",
+          "symbol": "v6ToV1",
+          "symbol_type": "function",
+          "qualified_name": "v6ToV1",
+          "file": "src/v6ToV1.ts",
+          "line": 14,
+          "end_line": 20,
+          "language": "typescript",
+          "signature": "(uuid: UUIDTypes): UUIDTypes",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/v6ToV1.ts#v6ToV1:14-20",
+          "snippet": "v6ToV1(uuid: UUIDTypes): UUIDTypes"
+        },
+        {
+          "repo": "id-service",
+          "code_graph_id": "cg-l82by1z1",
+          "symbol": "v1ToV6",
+          "symbol_type": "function",
+          "qualified_name": "v1ToV6",
+          "file": "src/v1ToV6.ts",
+          "line": 14,
+          "end_line": 22,
+          "language": "typescript",
+          "signature": "(\n  uuid: string | Uint8Array,\n): UUIDTypes<NonSharedArrayBuffer>",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/v1ToV6.ts#v1ToV6:14-22",
+          "snippet": "v1ToV6(\n  uuid: string | Uint8Array,\n): UUIDTypes<NonSharedArrayBuffer>"
+        },
+        {
+          "repo": "id-service",
+          "code_graph_id": "cg-l82by1z1",
+          "symbol": "v3",
+          "symbol_type": "function",
+          "qualified_name": "v3",
+          "file": "src/v3.ts",
+          "line": 19,
+          "end_line": 26,
+          "language": "typescript",
+          "signature": "(\n  value: string | Uint8Array,\n  namespace: UUIDTypes,\n  buf?: TBuf,\n  offset?: number,\n): UUIDTypes<TBuf>",
+          "operation": "search",
+          "scope": "repository",
+          "location": "src/v3.ts#v3:19-26",
+          "snippet": "v3(\n  value: string | Uint8Array,\n  namespace: UUIDTypes,\n  buf?: TBuf,\n  offset?: number,\n): UUIDTypes<TBuf>"
+        }
+      ]
+    },
+    {
+      "q": "retry with exponential backoff",
+      "type": "natural",
+      "expect": [
+        "retry-sdk"
+      ],
+      "selected": [
+        "retry-sdk"
+      ],
+      "hitRepos": [
+        "retry-sdk"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 0,
+        "code_retrieval_latency_ms": 1,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 2
+      },
+      "sample": [
+        {
+          "repo": "retry-sdk",
+          "code_graph_id": "cg-5xnjmrbp",
+          "symbol": "retryWrapper",
+          "symbol_type": "function",
+          "qualified_name": "retryWrapper",
+          "file": "lib/retry.js",
+          "line": 79,
+          "end_line": 97,
+          "language": "javascript",
+          "signature": "(original)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/retry.js#retryWrapper:79-97",
+          "snippet": "retryWrapper(original)"
+        },
+        {
+          "repo": "retry-sdk",
+          "code_graph_id": "cg-5xnjmrbp",
+          "symbol": "RetryOperation",
+          "symbol_type": "function",
+          "qualified_name": "RetryOperation",
+          "file": "lib/retry_operation.js",
+          "line": 1,
+          "end_line": 23,
+          "language": "javascript",
+          "signature": "(timeouts, options)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/retry_operation.js#RetryOperation:1-23",
+          "snippet": "RetryOperation(timeouts, options)"
+        },
+        {
+          "repo": "retry-sdk",
+          "code_graph_id": "cg-5xnjmrbp",
+          "symbol": "RetryOperation",
+          "symbol_type": "variable",
+          "qualified_name": "RetryOperation",
+          "file": "lib/retry.js",
+          "line": 1,
+          "end_line": 1,
+          "language": "javascript",
+          "signature": "= require('./retry_operation')",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/retry.js#RetryOperation:1",
+          "snippet": "RetryOperation= require('./retry_operation')"
+        }
+      ]
+    },
+    {
+      "q": "structured json logging",
+      "type": "domain",
+      "expect": [
+        "logging-service"
+      ],
+      "selected": [
+        "logging-service"
+      ],
+      "hitRepos": [
+        "logging-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 3,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 5
+      },
+      "sample": [
+        {
+          "repo": "logging-service",
+          "code_graph_id": "cg-2ctq63pa",
+          "symbol": "_asJson",
+          "symbol_type": "function",
+          "qualified_name": "_asJson",
+          "file": "lib/tools.js",
+          "line": 144,
+          "end_line": 236,
+          "language": "javascript",
+          "signature": "(obj, msg, num, time)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/tools.js#_asJson:144-236",
+          "snippet": "_asJson(obj, msg, num, time) — `_asJson` parses all collected data and generates the finalized newline\ndelimited JSON string.\n@param {object} obj The merging object passed to the log method.\n@param {string} msg The log message passed to the log method.\n@param {number} num The log level number.\n@param {number} time The log time in milliseconds.\n@returns {string} The finalized log string terminated with a newline.\n@private"
+        },
+        {
+          "repo": "logging-service",
+          "code_graph_id": "cg-2ctq63pa",
+          "symbol": "_asString",
+          "symbol_type": "function",
+          "qualified_name": "_asString",
+          "file": "lib/tools.js",
+          "line": 88,
+          "end_line": 111,
+          "language": "javascript",
+          "signature": "(str)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/tools.js#_asString:88-111",
+          "snippet": "_asString(str) — magically escape strings for json\nrelying on their charCodeAt\neverything below 32 needs JSON.stringify()\n34 and 92 happens all the time, so we\nhave a fast case for them"
+        },
+        {
+          "repo": "logging-service",
+          "code_graph_id": "cg-2ctq63pa",
+          "symbol": "defaultMixinMergeStrategy",
+          "symbol_type": "function",
+          "qualified_name": "defaultMixinMergeStrategy",
+          "file": "lib/proto.js",
+          "line": 202,
+          "end_line": 204,
+          "language": "javascript",
+          "signature": "(mergeObject, mixinObject)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/proto.js#defaultMixinMergeStrategy:202-204",
+          "snippet": "defaultMixinMergeStrategy(mergeObject, mixinObject) — Default strategy for creating `mergeObject` from arguments and the result from `mixin()`.\nFields from `mergeObject` have higher priority in this strategy.\n@param {Object} mergeObject The object a user has supplied to the logging function.\n@param {Object} mixinObject The result of the `mixin` method.\n@return {Object}"
+        }
+      ]
+    },
+    {
+      "q": "schema validation of untrusted input",
+      "type": "domain",
+      "expect": [
+        "validation-service"
+      ],
+      "selected": [
+        "validation-service"
+      ],
+      "hitRepos": [
+        "validation-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 18,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 20
+      },
+      "sample": [
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "input",
+          "symbol_type": "function",
+          "qualified_name": "input",
+          "file": "packages/zod/src/v4/mini/in-out.ts",
+          "line": 10,
+          "end_line": 14,
+          "language": "typescript",
+          "signature": "(schema: T): schemas.ZodMiniType<core.input<T>, core.input<T>>",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v4/mini/in-out.ts#input:10-14",
+          "snippet": "input(schema: T): schemas.ZodMiniType<core.input<T>, core.input<T>> — See `classic/in-out.ts`."
+        },
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "input",
+          "symbol_type": "function",
+          "qualified_name": "input",
+          "file": "packages/zod/src/v4/classic/in-out.ts",
+          "line": 10,
+          "end_line": 14,
+          "language": "typescript",
+          "signature": "(schema: T): schemas.ZodType<core.input<T>, core.input<T>>",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v4/classic/in-out.ts#input:10-14",
+          "snippet": "input(schema: T): schemas.ZodType<core.input<T>, core.input<T>> — Returns a copy of the schema with every pipe replaced by its input side."
+        },
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "schema",
+          "symbol_type": "method",
+          "qualified_name": "ZodLazy::schema",
+          "file": "packages/zod/src/v3/types.ts",
+          "line": 3975,
+          "end_line": 3977,
+          "language": "typescript",
+          "signature": "(): T",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v3/types.ts#schema:3975-3977",
+          "snippet": "schema(): T"
+        }
+      ]
+    },
+    {
+      "q": "template rendering with helpers",
+      "type": "domain",
+      "expect": [
+        "templating-service"
+      ],
+      "selected": [
+        "templating-service"
+      ],
+      "hitRepos": [
+        "templating-service"
+      ],
+      "r1": 1,
+      "r3": 1,
+      "evidenceHit": true,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 0,
+        "code_retrieval_latency_ms": 2,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 3
+      },
+      "sample": [
+        {
+          "repo": "templating-service",
+          "code_graph_id": "cg-ie58mbcl",
+          "symbol": "template",
+          "symbol_type": "function",
+          "qualified_name": "template",
+          "file": "lib/handlebars/runtime.js",
+          "line": 49,
+          "end_line": 303,
+          "language": "javascript",
+          "signature": "(templateSpec, env)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "lib/handlebars/runtime.js#template:49-303",
+          "snippet": "template(templateSpec, env)"
+        },
+        {
+          "repo": "templating-service",
+          "code_graph_id": "cg-ie58mbcl",
+          "symbol": "TemplateDelegate",
+          "symbol_type": "interface",
+          "qualified_name": "TemplateDelegate",
+          "file": "types/index.d.ts",
+          "line": 24,
+          "end_line": 26,
+          "language": "typescript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "types/index.d.ts#TemplateDelegate:24-26",
+          "snippet": "TemplateDelegate"
+        },
+        {
+          "repo": "templating-service",
+          "code_graph_id": "cg-ie58mbcl",
+          "symbol": "TemplateSpecification",
+          "symbol_type": "interface",
+          "qualified_name": "TemplateSpecification",
+          "file": "types/index.d.ts",
+          "line": 229,
+          "end_line": 229,
+          "language": "typescript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "types/index.d.ts#TemplateSpecification:229",
+          "snippet": "TemplateSpecification"
+        }
+      ]
+    },
+    {
+      "q": "handler",
+      "type": "ambiguous",
+      "expect": [],
+      "selected": [
+        "gateway"
+      ],
+      "hitRepos": [
+        "gateway"
+      ],
+      "r1": null,
+      "r3": null,
+      "evidenceHit": null,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 1,
+        "selected_repository_count": 1,
+        "code_graph_binding_count": 1,
+        "unique_code_graph_count": 1,
+        "searched_code_graph_count": 1,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 3,
+        "reranked_candidate_count": 3,
+        "returned_count": 3,
+        "partial": false,
+        "routing_fallback": false,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 0,
+        "code_retrieval_latency_ms": 0,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 1
+      },
+      "sample": [
+        {
+          "repo": "gateway",
+          "code_graph_id": "cg-nvgn9ax5",
+          "symbol": "handler",
+          "symbol_type": "function",
+          "qualified_name": "handler",
+          "file": "test/server.js",
+          "line": 41,
+          "end_line": 44,
+          "language": "javascript",
+          "signature": "(req, res)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "test/server.js#handler:41-44",
+          "snippet": "handler(req, res)"
+        },
+        {
+          "repo": "gateway",
+          "code_graph_id": "cg-nvgn9ax5",
+          "symbol": "handler",
+          "symbol_type": "function",
+          "qualified_name": "handler",
+          "file": "test/server.js",
+          "line": 60,
+          "end_line": 65,
+          "language": "javascript",
+          "signature": "(req, res)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "test/server.js#handler:60-65",
+          "snippet": "handler(req, res)"
+        },
+        {
+          "repo": "gateway",
+          "code_graph_id": "cg-nvgn9ax5",
+          "symbol": "handler",
+          "symbol_type": "function",
+          "qualified_name": "handler",
+          "file": "test/server.js",
+          "line": 81,
+          "end_line": 86,
+          "language": "javascript",
+          "signature": "(req, res)",
+          "operation": "search",
+          "scope": "repository",
+          "location": "test/server.js#handler:81-86",
+          "snippet": "handler(req, res)"
+        }
+      ]
+    },
+    {
+      "q": "config",
+      "type": "ambiguous",
+      "expect": [],
+      "selected": [
+        "auth-service",
+        "gateway",
+        "validation-service"
+      ],
+      "hitRepos": [
+        "validation-service"
+      ],
+      "r1": null,
+      "r3": null,
+      "evidenceHit": null,
+      "stats": {
+        "workspace_repository_count": 10,
+        "repository_candidate_count": 3,
+        "selected_repository_count": 3,
+        "code_graph_binding_count": 3,
+        "unique_code_graph_count": 3,
+        "searched_code_graph_count": 3,
+        "failed_code_graph_count": 0,
+        "attribution_failure_count": 0,
+        "candidate_count": 10,
+        "reranked_candidate_count": 10,
+        "returned_count": 10,
+        "partial": false,
+        "routing_fallback": true,
+        "retrieval_mode": "routed",
+        "ranking_source": "fallback",
+        "operation": "search",
+        "routing_latency_ms": 1,
+        "code_retrieval_latency_ms": 2,
+        "rerank_latency_ms": 0,
+        "total_latency_ms": 3
+      },
+      "sample": [
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "config",
+          "symbol_type": "function",
+          "qualified_name": "config",
+          "file": "packages/zod/src/v4/core/config.ts",
+          "line": 12,
+          "end_line": 15,
+          "language": "typescript",
+          "signature": "(config?: Partial<$ZodConfig>): $ZodConfig",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v4/core/config.ts#config:12-15",
+          "snippet": "config(config?: Partial<$ZodConfig>): $ZodConfig"
+        },
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "config",
+          "symbol_type": "function",
+          "qualified_name": "config",
+          "file": "packages/zod/src/v4/core/core.ts",
+          "line": 178,
+          "end_line": 181,
+          "language": "typescript",
+          "signature": "(newConfig?: Partial<$ZodConfig>): $ZodConfig",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v4/core/core.ts#config:178-181",
+          "snippet": "config(newConfig?: Partial<$ZodConfig>): $ZodConfig"
+        },
+        {
+          "repo": "validation-service",
+          "code_graph_id": "cg-5z0s5mi9",
+          "symbol": "$ZodConfig",
+          "symbol_type": "interface",
+          "qualified_name": "$ZodConfig",
+          "file": "packages/zod/src/v4/core/core.ts",
+          "line": 145,
+          "end_line": 159,
+          "language": "typescript",
+          "operation": "search",
+          "scope": "repository",
+          "location": "packages/zod/src/v4/core/core.ts#$ZodConfig:145-159",
+          "snippet": "$ZodConfig — ///////////////////////////   CONFIG   ///////////////////////////////////////"
+        }
+      ]
+    }
+  ]
+}
