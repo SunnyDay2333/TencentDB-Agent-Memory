@@ -35,6 +35,26 @@ import {
   type SelectedRepository,
 } from "./workspace-routing.js";
 
+/**
+ * Turn an identifier into words a topical router can match.
+ *
+ *   `initiateOrderRefund` → "initiateOrderRefund initiate Order Refund"
+ *   `reserve_inventory`   → "reserve_inventory reserve inventory"
+ *
+ * The original is kept first so an exact repository/tag name still wins, and the parts
+ * are appended so a symbol whose words appear in a repository's description or tags can
+ * be found at all. Purely a routing aid — it never changes which symbol is looked up.
+ */
+export function identifierToRoutingQuery(identifier: string): string {
+  const parts = identifier
+    .split(/[^A-Za-z0-9]+/)
+    .flatMap((chunk) => chunk.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/))
+    .map((p) => p.trim())
+    .filter((p) => p.length > 2);
+  const unique = [...new Set(parts)].filter((p) => p !== identifier);
+  return unique.length > 0 ? `${identifier} ${unique.join(" ")}` : identifier;
+}
+
 /** Per-repository view; `result_indexes` point into the global `results` array. */
 export interface CodeRepositoryGroup {
   repository_id: string;
@@ -167,8 +187,13 @@ export class WorkspaceCodeSearchService {
       this.config.routing.maxCandidates,
     );
     const mode: RetrievalMode = params.retrievalMode ?? this.config.defaultMode;
-    // Relations route on the symbol name — that is the only signal the question carries.
-    const routingQuery = operation === "search" ? params.query : (symbol ?? params.query);
+    // Relations carry no text except the symbol, so routing has to work from the symbol.
+    // A bare identifier is a poor routing key — repository profiles are topical (name,
+    // description, tags, wiki titles), and nothing is called `initiateOrderRefund` in
+    // them — so the identifier is split into the words it is made of before routing.
+    // The symbol lookup itself still uses the exact name.
+    const routingQuery =
+      operation === "search" ? params.query : identifierToRoutingQuery(symbol ?? params.query);
 
     // ── 1. Route. Identical call to the wiki path: one router, one ranking. ──
     const routed = await routeWorkspace(

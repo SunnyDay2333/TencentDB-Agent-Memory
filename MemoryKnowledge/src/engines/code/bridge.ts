@@ -258,28 +258,71 @@ function unwrapNode(raw: unknown): { node: CodeGraphNode | null; wrapper: Record
   return { node: toNode(w.node ?? raw), wrapper: w };
 }
 
+/** Words too generic to be worth a separate symbol lookup. */
+const CODE_QUERY_STOP_WORDS = new Set([
+  "the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are",
+  "where", "what", "which", "how", "who", "does", "do", "code", "function", "method",
+  "class", "find", "search", "show", "me", "all", "any", "with", "using", "used",
+]);
+
+/** Split a natural-language query into terms worth searching for on their own. */
+export function codeQueryTerms(query: string): string[] {
+  const terms = query
+    .split(/[^A-Za-z0-9_]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 2 && !CODE_QUERY_STOP_WORDS.has(t.toLowerCase()));
+  return [...new Set(terms)];
+}
+
 /**
  * Symbol search inside ONE graph.
  *
- * `limit` is applied here, not passed down: the engine's second argument is not a limit
- * (verified against a real index — asking for 1 still returned every match), so trusting
- * it would silently return far more candidates than the caller budgeted for.
+ * Two things this has to work around, both verified against a real index:
+ *
+ * 1. The engine's second argument is NOT a limit — asking for 1 still returned every
+ *    match — so capping happens here or the caller silently gets far more candidates
+ *    than it budgeted for.
+ *
+ * 2. The engine matches against symbol NAMES. A natural-language phrase therefore finds
+ *    nothing: "inventory reservation" never reaches `reserveInventory`, because no symbol
+ *    is called that. Searching the whole phrase AND each significant term, then merging,
+ *    is what makes a question a person would actually type work. Results are deduplicated
+ *    by node id keeping the best score, and whole-phrase matches rank ahead of
+ *    single-term matches, so a precise query is not diluted by its own words.
  */
 export async function searchSymbols(
   instance: CodeGraphInstance,
   query: string,
   limit: number,
 ): Promise<CodeGraphSearchHit[]> {
-  const raw: unknown = await instance.cg.searchNodes(query);
-  if (!Array.isArray(raw)) return [];
-  const hits: CodeGraphSearchHit[] = [];
-  for (const entry of raw) {
-    const { node, wrapper } = unwrapNode(entry);
-    if (!node) continue;
-    hits.push({ node, score: typeof wrapper.score === "number" ? wrapper.score : null });
-    if (hits.length >= limit) break;
+  const terms = codeQueryTerms(query);
+  // Whole phrase first so its hits win ties; then each term, in query order.
+  const attempts = [query, ...terms.filter((t) => t.toLowerCase() !== query.toLowerCase())];
+
+  const best = new Map<string, CodeGraphSearchHit>();
+  const order: string[] = [];
+  for (const attempt of attempts) {
+    const raw: unknown = await instance.cg.searchNodes(attempt);
+    if (!Array.isArray(raw)) continue;
+    for (const entry of raw) {
+      const { node, wrapper } = unwrapNode(entry);
+      if (!node) continue;
+      const score = typeof wrapper.score === "number" ? wrapper.score : null;
+      const existing = best.get(node.id);
+      if (!existing) {
+        best.set(node.id, { node, score });
+        order.push(node.id);
+      } else if (score !== null && (existing.score === null || score > existing.score)) {
+        existing.score = score;
+      }
+    }
   }
-  return hits;
+
+  // Rank by the engine's score, falling back to discovery order for unscored hits.
+  return order
+    .map((id) => best.get(id)!)
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+    .slice(0, limit);
 }
 
 /** Resolve a symbol NAME to its definitions inside one graph. Empty when unknown. */
