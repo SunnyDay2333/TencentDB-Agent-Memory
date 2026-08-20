@@ -37,6 +37,13 @@
  *      served where it says it is.
  *   4. Cycles and runaway chains are bounded (`MAX_MOUNT_DEPTH`), so a router that
  *      mounts its own parent degrades to no composition rather than to a hang.
+ *   5. A handler on a ROUTER this repository never mounts at a readable prefix is not
+ *      indexed at all. Its declared path is not an endpoint — surveying four real
+ *      Express applications found 28 handlers in that state, every one of them served
+ *      somewhere else (`/register` is really `/v1/auth/register`). Publishing the
+ *      declared path would invite a client calling it to match, which is a false
+ *      positive; publishing nothing costs recall that was already lost. A handler on an
+ *      APP (`const app = express()`) is a root and keeps its path.
  *
  * Known engine limit, measured and recorded rather than worked around: the framework
  * resolver only emits `route` nodes for handlers registered on a receiver literally
@@ -107,6 +114,12 @@ export interface RouteIndex {
   mountResolvedCount: number;
   /** Routes whose served path differs from their declared path. */
   prefixedRouteCount: number;
+  /**
+   * Handlers dropped because they hang off a router with no readable mount, so their
+   * served path is unknown. A recall cost, taken deliberately to avoid claiming an
+   * endpoint at a path nothing answers on.
+   */
+  unmountedRouteCount: number;
 }
 
 /**
@@ -212,6 +225,30 @@ function receiverAt(lines: string[], line: number | undefined, method: string): 
     "i",
   ).exec(text);
   return match ? match[1] : null;
+}
+
+/** What a receiver identifier was bound to, as its own declaration says. */
+type ReceiverKind = "app" | "router";
+
+/**
+ * `const app = express()` → app; `const router = express.Router()` → router.
+ *
+ * Read from the declaration node the engine already emits (`= express()` /
+ * `= Router()` / `= express.Router()`). When the file has no such node the receiver's
+ * NAME decides, which is sound here because the engine only emits route nodes for
+ * receivers literally named `app` or `router` in the first place.
+ */
+function receiverKind(
+  declarations: Map<string, string>,
+  file: string,
+  receiver: string,
+): ReceiverKind {
+  const signature = declarations.get(`${file}${KEY_SEPARATOR}${receiver}`);
+  if (signature) {
+    if (/\bRouter\s*\(/.test(signature)) return "router";
+    if (/\bexpress\s*\(\s*\)/.test(signature)) return "app";
+  }
+  return receiver.toLowerCase() === "app" ? "app" : "router";
 }
 
 interface ParsedMount {
@@ -388,6 +425,8 @@ interface GraphRoutes {
   routes: Array<{ node: CodeGraphNode; method: string; path: string; key: string | null }>;
   /** child router key → the mounts that reach it. */
   mountsByChild: Map<string, MountEdge[]>;
+  /** `file` + NUL + `identifier` → the declaration's signature, for receiverKind. */
+  declarations: Map<string, string>;
   /**
    * file → every receiver identifier seen in it, from handlers AND from mounts.
    *
@@ -410,6 +449,7 @@ function readGraphRoutes(handle: CodeGraphHandle): GraphRoutes {
   const out: GraphRoutes = {
     routes: [],
     mountsByChild: new Map(),
+    declarations: new Map(),
     receiversByFile: new Map(),
     mountCount: 0,
     mountResolvedCount: 0,
@@ -423,6 +463,15 @@ function readGraphRoutes(handle: CodeGraphHandle): GraphRoutes {
   const nodes = handle.nodesOfKind("route").slice(0, MAX_ROUTES_PER_GRAPH);
   const relevant = nodes.filter((n) => !isTestFile(n.filePath));
   if (relevant.length === 0) return out;
+
+  // `const app = express()` / `const router = Router()` — the engine records both as
+  // ordinary declarations, which is all that is needed to tell a root from a router.
+  for (const kind of ["constant", "variable"] as const) {
+    for (const node of handle.nodesOfKind(kind)) {
+      if (!node.name || node.signature === undefined) continue;
+      out.declarations.set(`${node.filePath}${KEY_SEPARATOR}${node.name}`, node.signature);
+    }
+  }
 
   const sources = new Map<string, string[] | null>();
   const linesOf = (file: string): string[] | null => {
@@ -549,6 +598,7 @@ export function buildRouteIndex(repositories: RelationRepository[]): RouteIndex 
     mountCount: 0,
     mountResolvedCount: 0,
     prefixedRouteCount: 0,
+    unmountedRouteCount: 0,
   };
 
   for (const repo of repositories) {
@@ -574,6 +624,16 @@ export function buildRouteIndex(repositories: RelationRepository[]): RouteIndex 
         // A router in a mount cycle yields no chain at all. Fall back to its declared
         // path rather than dropping the endpoint entirely.
         const usable = chains.length > 0 ? chains : [[]];
+
+        // A handler on a router nothing mounts is not an endpoint at a known path.
+        // Dropping it is the precision-first answer; see rule 5 in the file comment.
+        if (route.key && usable.every((chain) => chain.length === 0)) {
+          const receiver = route.key.split(KEY_SEPARATOR)[1];
+          if (receiverKind(graph.declarations, route.node.filePath, receiver) === "router") {
+            index.unmountedRouteCount++;
+            continue;
+          }
+        }
 
         for (const chain of usable.slice(0, MAX_EFFECTIVE_PATHS)) {
           const mountPrefix = chain.map((m) => m.prefix.replace(/\/+$/, "")).join("");

@@ -82,6 +82,8 @@ export interface RelationRebuildStats {
   route_mount_resolved_count: number;
   /** Routes whose served path differs from the path their handler declares. */
   route_prefixed_count: number;
+  /** Handlers dropped because their router is never mounted at a readable prefix. */
+  route_unmounted_count: number;
   http_client_call_count: number;
   scanned_file_count: number;
   /** True when an index hit a cap, so a missing relation can be explained. */
@@ -359,6 +361,7 @@ export class CrossRepositoryRelationManager {
           route_mount_count: routeIndex.mountCount,
           route_mount_resolved_count: routeIndex.mountResolvedCount,
           route_prefixed_count: routeIndex.prefixedRouteCount,
+          route_unmounted_count: routeIndex.unmountedRouteCount,
           http_client_call_count: clientIndex.totalCalls,
           scanned_file_count: clientIndex.filesScanned,
           index_truncated: symbolIndex.truncated || clientIndex.truncated,

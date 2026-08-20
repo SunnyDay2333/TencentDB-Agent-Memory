@@ -167,6 +167,18 @@ router.post("/sessions", (req, res) => { res.json({ token: "t" }); });
 
 export default router;
 `,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
+`,
     },
   },
   {
@@ -203,6 +215,18 @@ router.post("/orders/:id/refund", async (req, res) => {
 
 export default router;
 `,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
+`,
     },
   },
   {
@@ -230,6 +254,18 @@ router.post("/charges/:id/refund", async (req, res) => {
 
 export default router;
 `,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
+`,
     },
   },
   {
@@ -249,6 +285,18 @@ const router = express.Router();
 router.post("/notifications", (req, res) => { res.json({ queued: true, cfg }); });
 
 export default router;
+`,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
 `,
     },
   },
@@ -297,6 +345,18 @@ router.get("/users/:id", (req, res) => { res.json({ events: [], id: req.params.i
 
 export default router;
 `,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
+`,
     },
   },
   {
@@ -332,6 +392,18 @@ export async function fetchUser(id: string): Promise<unknown> {
 const router = express.Router();
 router.get("/mirror/catalogue", (req, res) => { res.json([]); });
 export default router;
+`,
+      // The entry every runnable service has. A router serves nothing until an app
+      // mounts it, and the mount is what decides the path — the index now refuses to
+      // treat an unmounted router's declared path as an endpoint, because surveying
+      // real Express applications showed that path is usually not what is served.
+      "src/server.ts": `import express from "express";
+import router from "./routes.js";
+
+const app = express();
+app.use("/", router);
+
+export default app;
 `,
     },
   },
