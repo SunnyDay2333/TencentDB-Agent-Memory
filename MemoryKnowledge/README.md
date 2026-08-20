@@ -264,8 +264,36 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
   -d '{"knowledge_id":"ws-4a7b2c31","tool_name":"search_wikis","params":{"query":"JWT 校验"}}'
 ```
 
-只读白名单之外的工具名（含全部管理动作）一律 403。MCP stdio 侧对应两个工具：
-`workspace_list_repositories`、`workspace_wiki_search`。
+只读白名单之外的工具名（含全部管理动作）一律 403。
+
+**MCP stdio 是同等的正式入口**（Phase 2B.5 决议：Option A）。HTTP Agent 面有的 Workspace
+能力，stdio 侧一个不少，共 6 个工具：
+
+| MCP 工具 | 转发到 | evidence scope |
+| --- | --- | --- |
+| `workspace_list_repositories` | `/v3/workspace/repository/list` | — |
+| `workspace_wiki_search` | `/v3/workspace/wiki/search` | `repository` |
+| `workspace_code_search` | `/v3/workspace/code/search` | `repository` |
+| `workspace_code_callers` | `/v3/workspace/code/callers` | `repository` |
+| `workspace_code_callees` | `/v3/workspace/code/callees` | `repository` |
+| `workspace_find_cross_repository_relations` | `/v3/workspace/relations/search` | **`workspace`** |
+
+每个都只是转发到 `/v3/tools/call` 用的**同一条** HTTP 路由，不存在第二份检索或关系发现实现。
+`workspace_` 前缀是有意义的：`code_callers` 是**单个 CodeGraph 内**的调用关系
+（`scope=repository`），`workspace_code_callers` 是 Workspace 内每个仓库**各自独立**解析后汇总
+（仍然 `scope=repository`，不构成跨仓调用链）；只有
+`workspace_find_cross_repository_relations` 返回真正跨越仓库边界的边（`scope=workspace`）。
+
+启动 stdio server 时必须提供租户：
+
+```bash
+KNOWLEDGE_API_URL=http://127.0.0.1:8421 \
+KNOWLEDGE_SERVICE_ID=<service_id> node dist/mcp/server.js
+```
+
+`KNOWLEDGE_SERVICE_ID` 是**服务端配置**，不是工具参数——能自己挑租户的 Agent 等于能自己挑
+读谁的数据。缺它时单资产的 code / wiki 工具照常可用，`workspace_*` 会因缺
+`x-tdai-service-id` 而 400（启动时会打 warn）。
 
 `search_wikis` 只接受 `query` / `repository_ids` / `limit`——检索基础设施参数不对 Agent 开放。
 跨仓库问题应当**一次** `search_wikis`，而不是循环调用十次单 Wiki `wiki_search`。
