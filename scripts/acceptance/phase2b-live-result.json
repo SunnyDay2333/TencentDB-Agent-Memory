@@ -1,14 +1,29 @@
 {
-  "timestamp": "2026-08-20T14:37:26.124Z",
-  "commit": "fd1cbea2ce32fd344dd17a95609a267036c1c01e",
+  "timestamp": "2026-08-20T14:46:25.516Z",
+  "commit": "07ed2c5953087d95ce598aa923c840cc2a2ccbbf",
   "phase": "2B.5",
   "workspace_id": "ws-h61u4o2u",
   "knowledge_base_url": "http://127.0.0.1:8424/v3",
+  "workspace_repository_count": 12,
   "repository_count": 12,
+  "discovered_relation_count": 57,
+  "verified_relation_count": 57,
+  "rejected_relation_count": 0,
   "relation_count": 57,
   "relations_by_type": {
     "package_dependency": 26,
     "import_dependency": 31
+  },
+  "index_sizes": {
+    "manifests": 12,
+    "exported_symbols": 0,
+    "routes": 0,
+    "route_mounts": 0,
+    "route_mounts_followed": 0,
+    "routes_prefixed": 0,
+    "routes_dropped_unmounted": 0,
+    "http_client_calls": 0,
+    "files_scanned": 27
   },
   "package_metrics": {
     "ground_truth": "package.json fetched from raw.githubusercontent.com at the indexed commit",
@@ -49,12 +64,13 @@
     "idempotent": true,
     "duplicate_relation_ids": 0,
     "latencies_ms": [
-      49,
-      38,
-      22
+      353,
+      73,
+      23
     ],
-    "total_latency_ms": 49
+    "total_latency_ms": 353
   },
+  "negative_case_pass_rate": 1,
   "negative_cases_passed": 7,
   "negative_cases_total": 7,
   "negative_cases": [

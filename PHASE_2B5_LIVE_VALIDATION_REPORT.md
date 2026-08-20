@@ -17,7 +17,11 @@ purpose and never added together:
 | --- | --- |
 | Phase 2A freeze | `52ccb92` |
 | Phase 2B implementation baseline (start of this round) | `e597b5d` |
-| **Phase 2B.5 final freeze commit** | `db02d45` |
+| **Phase 2B.5 code freeze** | `db02d45` — the last commit that changes shipped code |
+| Branch tip | this report and the recorded results sit on top of it |
+
+The live validation below ran against a Knowledge Service bundle built from `db02d45`;
+nothing after it touches `MemoryKnowledge/src`.
 
 Branch: `feat/workspace-cross-repo-relations-phase2b`.
 
@@ -631,3 +635,59 @@ hop, and `workspace-relation-graph.ts` says so in its own comment.
 and HTTP validation, provenance counts, rebuild and idempotency, negative cases, agent
 tools, lifecycle, performance rows and the route survey with its hand-counted ground
 truth. Reproduce with the four commands in `scripts/acceptance/README.md`.
+
+
+---
+
+## 24. Phase 2C entry point — design only, nothing implemented
+
+# Phase 2C — Cross-Repository Path Semantics and Relation Composition
+
+Deliberately not called "Impact Analysis". The question Phase 2C has to answer first is
+not "what does a change reach" but **"may these two verified relations be joined at
+all?"** — because connectivity in a graph is not implication:
+
+```
+A --package_dependency--> B --http_call--> C
+```
+
+says A ships B's code and B talks to C at runtime. It does NOT say a change in A can
+reach C. Traversal that ignores this turns a graph with precision 1.000 into a set of
+paths with no precision at all, because a two-hop path is only as sound as the WEAKEST
+composition rule it used, and Phase 2B never wrote one.
+
+What Phase 2C should settle, in order:
+
+1. **Direction.** Each type's arrow already means something different: `package_dependency`
+   is "declares a dependency on", `import_dependency` is "reads a symbol from", `http_call`
+   is "sends a request to". Composition rules have to be stated per ORDERED PAIR of types,
+   not per graph.
+2. **Semantics per type.** Build-time versus runtime; whether the edge implies code
+   inclusion; whether it survives a version boundary (a package edge asserts a NAME-level
+   dependency, not a satisfied version range — see P2 debt #6).
+3. **Allowed and forbidden sequences.** Some joins are sound
+   (`import_dependency` ∘ `import_dependency` within one build), some are not
+   (`package_dependency` ∘ `http_call` crosses from build time to runtime), and some are
+   sound only under a stated assumption. The forbidden list matters more than the allowed
+   one and should be written first.
+4. **Path evidence.** A composed path's evidence is the concatenation of its edges'
+   evidence plus the composition rule that licensed each join. A path a reader cannot
+   re-derive is not an answer, by the same standard Phase 2B applied to single edges.
+5. **Path confidence.** Not a product of edge confidences by default — that would make a
+   long chain of certainties look uncertain and a short chain of guesses look strong. The
+   rule needs to be chosen deliberately and be explainable by hand, as `computeConfidence`
+   is today.
+
+Only after those exist does traversal become implementable, and only after traversal is
+trustworthy does **Cross-Repository Impact Analysis** become a legitimate Phase 2D.
+
+Two pieces of evidence from this round that Phase 2C should carry forward:
+
+- `http_call` has no live external measurement (P1 #1). A composition rule that leans on
+  HTTP edges is resting on a type validated only against authored code.
+- Route recall is 0.338 on real applications (P1 #2). Any path through an HTTP edge is
+  drawn from a deliberately incomplete set of endpoints, so absence of a path is not
+  evidence of absence of a dependency, and Phase 2C's answers must say so.
+
+Nothing in this round implements any of the above. The layer still ends exactly where it
+did: verified relations → workspace relation graph → one-hop query.

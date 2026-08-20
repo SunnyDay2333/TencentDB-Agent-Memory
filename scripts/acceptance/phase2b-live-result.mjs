@@ -37,9 +37,28 @@ const result = {
   workspace_id: evaluation.workspace_id,
   knowledge_base_url: evaluation.knowledge_base_url,
 
+  workspace_repository_count: evaluation.repository_count,
   repository_count: evaluation.repository_count,
+  // Candidates proposed by discovery vs relations that survived verification. The gap is
+  // where the required-signal gate did its work.
+  discovered_relation_count: evaluation.rebuild_stats?.candidate_count ?? null,
+  verified_relation_count: evaluation.rebuild_stats?.verified_count ?? null,
+  rejected_relation_count: evaluation.rebuild_stats?.rejected_count ?? null,
   relation_count: evaluation.relation_count,
   relations_by_type: evaluation.by_type,
+  index_sizes: evaluation.rebuild_stats
+    ? {
+        manifests: evaluation.rebuild_stats.manifest_count,
+        exported_symbols: evaluation.rebuild_stats.exported_symbol_count,
+        routes: evaluation.rebuild_stats.route_count,
+        route_mounts: evaluation.rebuild_stats.route_mount_count,
+        route_mounts_followed: evaluation.rebuild_stats.route_mount_resolved_count,
+        routes_prefixed: evaluation.rebuild_stats.route_prefixed_count,
+        routes_dropped_unmounted: evaluation.rebuild_stats.route_unmounted_count,
+        http_client_calls: evaluation.rebuild_stats.http_client_call_count,
+        files_scanned: evaluation.rebuild_stats.scanned_file_count,
+      }
+    : null,
 
   package_metrics: evaluation.package_metrics
     ? {
@@ -96,6 +115,10 @@ const result = {
 
   rebuild: evaluation.rebuild,
 
+  negative_case_pass_rate:
+    evaluation.negative_cases_total > 0
+      ? evaluation.negative_cases_passed / evaluation.negative_cases_total
+      : null,
   negative_cases_passed: evaluation.negative_cases_passed,
   negative_cases_total: evaluation.negative_cases_total,
   negative_cases: evaluation.negative_cases,
