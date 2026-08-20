@@ -411,3 +411,77 @@ export function closeIndex(instance: CodeGraphInstance): void {
     // best-effort
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+//  Bulk accessors — cross-repository relation discovery
+// ═══════════════════════════════════════════════════════════════════════
+
+/**
+ * Why these are here and not in the relations layer.
+ *
+ * Phase 2A needed to ASK a graph a question. Phase 2B needs to ENUMERATE parts of one:
+ * every import specifier, every route, every exported symbol. That is a different shape
+ * of access, but it is the same rule — the relation layer must never touch
+ * `instance.cg`, so the narrowing lives here next to the queries it belongs with.
+ *
+ * All three are bounded by an explicit cap. A repository with 200k symbols must not be
+ * able to turn one rebuild into an out-of-memory event.
+ */
+
+/** Node kinds the engine can enumerate. Mirrors the engine's `NODE_KINDS`. */
+export type CodeGraphNodeKind =
+  | "file" | "module" | "class" | "struct" | "interface" | "trait" | "protocol"
+  | "function" | "method" | "property" | "field" | "variable" | "constant"
+  | "enum" | "enum_member" | "type_alias" | "namespace" | "parameter"
+  | "import" | "export" | "route" | "component";
+
+/**
+ * Every node of one kind, capped.
+ *
+ * The engine returns them unordered; ordering is left to the caller so this stays a
+ * thin narrowing. Returns `[]` — never throws — when the kind produced nothing, which
+ * is the normal case for `route` in a library.
+ */
+export function getNodesOfKind(
+  instance: CodeGraphInstance,
+  kind: CodeGraphNodeKind,
+  limit: number,
+): CodeGraphNode[] {
+  const raw: unknown = instance.cg.getNodesByKind(kind);
+  if (!Array.isArray(raw)) return [];
+  const out: CodeGraphNode[] = [];
+  for (const entry of raw) {
+    const node = toNode(entry);
+    if (!node) continue;
+    out.push(node);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * Repository-relative paths of the files the graph indexed, capped.
+ *
+ * The relation layer scans source for things the graph does not store (HTTP client
+ * calls). Driving that scan from THIS list rather than from a directory walk is what
+ * keeps it honest: it inherits the engine's ignore rules, never sees `node_modules`,
+ * and can never read a file the index does not already cover.
+ */
+export function listIndexedFiles(instance: CodeGraphInstance, limit: number): string[] {
+  const raw: unknown = instance.cg.getFiles();
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const entry of raw) {
+    const path = (entry as { path?: unknown })?.path;
+    if (typeof path !== "string" || !path) continue;
+    out.push(path);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Absolute path of the checkout this graph was built from. */
+export function getProjectRoot(instance: CodeGraphInstance): string {
+  const fromEngine: unknown = instance.cg.getProjectRoot?.();
+  return typeof fromEngine === "string" && fromEngine ? fromEngine : instance.projectRoot;
+}

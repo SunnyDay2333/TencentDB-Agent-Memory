@@ -38,8 +38,15 @@
  * relabelling of local rank. It was not a relevance signal and has been removed.
  */
 
-/** Evidence modality. Phase 1 emits `wiki`; `code_graph` reuses this exact envelope. */
-export type KnowledgeEvidenceSourceType = "wiki" | "code_graph";
+/**
+ * Evidence modality. Phase 1 emits `wiki`; `code_graph` and
+ * `cross_repository_relation` reuse this exact envelope.
+ *
+ * `cross_repository_relation` is the only modality whose evidence is about a
+ * relationship rather than a location, and it is the only one allowed to carry
+ * `scope: "workspace"`. See `CrossRepositoryRelationEvidenceMetadata`.
+ */
+export type KnowledgeEvidenceSourceType = "wiki" | "code_graph" | "cross_repository_relation";
 
 /** Which component decided the final ordering. */
 export type EvidenceRankingSource = "llm" | "fallback";
@@ -125,6 +132,51 @@ export interface CodeEvidenceMetadata extends Record<string, unknown> {
 
 /** Code operations this phase supports. `impact` is deliberately absent — see the README. */
 export type CodeRetrievalOperation = "search" | "callers" | "callees";
+
+/**
+ * Cross-repository relation `metadata`, carried inside `KnowledgeEvidence`.
+ *
+ * The one field that changes what a consumer may conclude is `scope`.
+ *
+ *   `scope: "repository"`  (code evidence) — the relation holds INSIDE one repository.
+ *                          Two such items never compose into a chain across repositories.
+ *   `scope: "workspace"`   (this type)     — the edge genuinely crosses a repository
+ *                          boundary and was confirmed against source.
+ *
+ * ONLY a verified relation may carry `scope: "workspace"`. A RelationCandidate — an
+ * unresolved import, an ambiguous package name, an HTTP call whose callee could not be
+ * identified — is never emitted as evidence at all. The distinction is the whole point
+ * of the layer, so it is visible in every payload rather than only in documentation.
+ */
+export interface CrossRepositoryRelationEvidenceMetadata extends Record<string, unknown> {
+  relation_id: string;
+  relation_type: string;
+
+  source_repository_id: string;
+  source_repository_name: string;
+  target_repository_id: string;
+  target_repository_name: string;
+
+  source_code_graph_id: string;
+  target_code_graph_id: string;
+
+  source_symbol?: string;
+  target_symbol?: string;
+  source_file?: string;
+  target_file?: string;
+
+  /** Deterministic sum of `signals`; reproducible by hand from them. */
+  confidence: number;
+  /** Which resolver produced it — provenance, not decoration. */
+  resolver: string;
+  /** The signals that produced `confidence`, so the number stays explainable. */
+  signals: Array<{ type: string; weight: number; description?: string }>;
+  /** Every supporting file/line/snippet, so the claim can be re-read at the source. */
+  evidence: Array<Record<string, unknown>>;
+
+  /** Always `"workspace"`. A verified cross-repository edge, never a local one. */
+  scope: "workspace";
+}
 
 /** Wiki-specific `metadata` payload carried inside `KnowledgeEvidence`. */
 export interface WikiEvidenceMetadata extends Record<string, unknown> {

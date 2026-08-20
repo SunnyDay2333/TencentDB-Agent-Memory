@@ -10,4 +10,12 @@ export {
   type CodeGraphSearchHit,
   type CodeGraphRelation,
 } from "./bridge.js";
+// Bulk accessors — cross-repository relation discovery enumerates parts of a graph
+// (imports, routes, exported symbols) rather than querying it.
+export {
+  getNodesOfKind,
+  listIndexedFiles,
+  getProjectRoot,
+  type CodeGraphNodeKind,
+} from "./bridge.js";
 export { normalizeRepoUrl, sourceKey, parseSourceKey } from "./normalize.js";

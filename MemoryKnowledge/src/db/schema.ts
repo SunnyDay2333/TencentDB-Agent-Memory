@@ -12,11 +12,12 @@
  *   knowledge_repository           — `repo-...` one software repository inside Workspaces
  *   knowledge_workspace_repository — Workspace ↔ Repository binding (many-to-many)
  *   knowledge_repository_asset     — Repository ↔ wiki/code_graph asset binding
+ *   knowledge_workspace_relation   — `rel-...` verified cross-repository relations
  *
  * Soft-delete via `deleted_at` + partial unique index (WHERE deleted_at IS NULL).
  */
 
-import { sqliteTable, text, integer, uniqueIndex, index, primaryKey } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, uniqueIndex, index, primaryKey } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ───────────────────────── knowledge_code_graph ─────────────────────────
@@ -275,6 +276,67 @@ export const knowledgeRepositoryProfile = sqliteTable("knowledge_repository_prof
   updatedAt: integer("updated_at").notNull(),
 });
 
+// ───────────────────────── knowledge_workspace_relation ─────────────────────────
+// Verified cross-repository relations (Phase 2B).
+//
+// The row belongs to the WORKSPACE, not to either repository and not to either
+// CodeGraph. Two Workspaces can hold the same pair of Repositories and legitimately
+// disagree about which relations are in scope, so a relation discovered in one is not
+// a fact about the other. Per-repository graphs stay untouched: this table holds ONLY
+// edges that cross a repository boundary.
+//
+// `relation_id` is a deterministic hash of (workspace, type, both endpoints) — see
+// relations/relation-id.ts — so a rebuild upserts instead of duplicating.
+
+export const knowledgeWorkspaceRelation = sqliteTable(
+  "knowledge_workspace_relation",
+  {
+    relationId: text("relation_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    /** Denormalised from the Workspace so every read can filter by tenant directly. */
+    serviceId: text("service_id").notNull(),
+    teamId: text("team_id").notNull(),
+
+    relationType: text("relation_type").notNull(),
+
+    sourceRepositoryId: text("source_repository_id").notNull(),
+    sourceCodeGraphId: text("source_code_graph_id").notNull(),
+    sourceSymbol: text("source_symbol"),
+    sourceQualifiedName: text("source_qualified_name"),
+    sourceFile: text("source_file"),
+    sourceLine: integer("source_line"),
+    sourceEndLine: integer("source_end_line"),
+
+    targetRepositoryId: text("target_repository_id").notNull(),
+    targetCodeGraphId: text("target_code_graph_id").notNull(),
+    targetSymbol: text("target_symbol"),
+    targetQualifiedName: text("target_qualified_name"),
+    targetFile: text("target_file"),
+    targetLine: integer("target_line"),
+    targetEndLine: integer("target_end_line"),
+
+    confidence: real("confidence").notNull(),
+    resolver: text("resolver").notNull(),
+    /** `verified` | `stale`. See relations/types.ts for why there is no third state. */
+    status: text("status").notNull().default("verified"),
+
+    /** JSON `RelationSignal[]` — what produced `confidence`, so it stays explainable. */
+    signalsJson: text("signals_json").notNull(),
+    /** JSON `RelationEvidence[]` — file/line/snippet. Rewritten on every rebuild. */
+    evidenceJson: text("evidence_json").notNull(),
+
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    lastVerifiedAt: integer("last_verified_at").notNull(),
+  },
+  (table) => [
+    index("idx_kwrel_workspace").on(table.serviceId, table.workspaceId),
+    index("idx_kwrel_source").on(table.workspaceId, table.sourceRepositoryId),
+    index("idx_kwrel_target").on(table.workspaceId, table.targetRepositoryId),
+    index("idx_kwrel_type").on(table.workspaceId, table.relationType),
+  ],
+);
+
 // ───────────────────────── Type exports ─────────────────────────
 
 export type KnowledgeCodeGraph = typeof knowledgeCodeGraph.$inferSelect;
@@ -287,6 +349,7 @@ export type KnowledgeRepository = typeof knowledgeRepository.$inferSelect;
 export type KnowledgeWorkspaceRepository = typeof knowledgeWorkspaceRepository.$inferSelect;
 export type KnowledgeRepositoryAsset = typeof knowledgeRepositoryAsset.$inferSelect;
 export type KnowledgeRepositoryProfile = typeof knowledgeRepositoryProfile.$inferSelect;
+export type KnowledgeWorkspaceRelation = typeof knowledgeWorkspaceRelation.$inferSelect;
 
 /** Data format version constants (reserved field). */
 export const CODE_DATA_VERSION = 0;

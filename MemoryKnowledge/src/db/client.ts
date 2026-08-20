@@ -247,6 +247,54 @@ export function migrate(_db: Db, raw: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_krp_team
       ON knowledge_repository_profile(service_id, team_id);
 
+    -- ── Verified cross-repository relations (Phase 2B) ──
+    -- Workspace-scoped by design: the same two Repositories can sit in two Workspaces
+    -- and a relation found in one is not a fact about the other. relation_id is a
+    -- deterministic hash of (workspace, type, both endpoints), so a rebuild upserts.
+    -- Nothing here duplicates a per-repository CodeGraph: only crossing edges live here.
+
+    CREATE TABLE IF NOT EXISTS knowledge_workspace_relation (
+      relation_id            TEXT PRIMARY KEY,
+      workspace_id           TEXT NOT NULL,
+      service_id             TEXT NOT NULL,
+      team_id                TEXT NOT NULL,
+      relation_type          TEXT NOT NULL,
+      source_repository_id   TEXT NOT NULL,
+      source_code_graph_id   TEXT NOT NULL,
+      source_symbol          TEXT,
+      source_qualified_name  TEXT,
+      source_file            TEXT,
+      source_line            INTEGER,
+      source_end_line        INTEGER,
+      target_repository_id   TEXT NOT NULL,
+      target_code_graph_id   TEXT NOT NULL,
+      target_symbol          TEXT,
+      target_qualified_name  TEXT,
+      target_file            TEXT,
+      target_line            INTEGER,
+      target_end_line        INTEGER,
+      confidence             REAL NOT NULL,
+      resolver               TEXT NOT NULL,
+      status                 TEXT NOT NULL DEFAULT 'verified',
+      signals_json           TEXT NOT NULL,
+      evidence_json          TEXT NOT NULL,
+      created_at             INTEGER NOT NULL,
+      updated_at             INTEGER NOT NULL,
+      last_verified_at       INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_kwrel_workspace
+      ON knowledge_workspace_relation(service_id, workspace_id);
+
+    CREATE INDEX IF NOT EXISTS idx_kwrel_source
+      ON knowledge_workspace_relation(workspace_id, source_repository_id);
+
+    CREATE INDEX IF NOT EXISTS idx_kwrel_target
+      ON knowledge_workspace_relation(workspace_id, target_repository_id);
+
+    CREATE INDEX IF NOT EXISTS idx_kwrel_type
+      ON knowledge_workspace_relation(workspace_id, relation_type);
+
     -- FTS5 lexical index over the profile, split into weightable columns so the
     -- router can score a name match above a page-title match. Token text is
     -- pre-tokenised by the SAME tokenizer the wiki engine uses, so CJK bigrams and
