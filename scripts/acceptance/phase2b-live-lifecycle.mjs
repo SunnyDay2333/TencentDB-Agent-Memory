@@ -214,21 +214,38 @@ report.refresh = {
 //  PARTIAL — a graph that cannot be read must not empty the graph
 // ═══════════════════════════════════════════════════════════════════════════
 console.log("\n── partial failure ──────────────────────────────────────────────");
-// A throwaway Repository with its own CodeGraph of escape-html, so the graph can be
-// destroyed without touching the twelve the evaluation depends on.
-const dupName = `${prefix} · escape-html (partial-failure probe)`;
+// A throwaway Repository whose CodeGraph can be destroyed without touching the twelve
+// the evaluation depends on.
+//
+// It has to be a repository the main dataset does NOT use: `code-graph/create`
+// deduplicates by (team, repo_url, branch), so asking for a second graph of
+// `escape-html` hands back the graph the evaluation workspace is already bound to, and
+// deleting "the probe" deletes that. This script did exactly that once; the assertion
+// below is what stops it happening again.
+//
+// `jshttp/mime-types` fits: `send` really declares `"mime-types": "^3.0.2"`, so the
+// pair produces a genuine package edge, and nothing else in the dataset uses it.
+const PROBE_URL = "https://github.com/jshttp/mime-types.git";
+const PROBE_BRANCH = "master";
+const dupName = `${prefix} · mime-types (partial-failure probe)`;
 const existingRepos = (await panel("/workspace/repository/list", { team_id: teamId, limit: 500 })).items || [];
 let dupRepo = existingRepos.find((r) => r.name === dupName);
 if (!dupRepo) {
   dupRepo = await panel("/workspace/repository/create", {
-    team_id: teamId, name: dupName, description: "throwaway copy used to break one index on purpose",
-    repository_urls: ["https://github.com/component/escape-html.git"], tags: ["probe"], visibility: "team",
+    team_id: teamId, name: dupName, description: "throwaway repository used to break one index on purpose",
+    repository_urls: [PROBE_URL], tags: ["probe"], visibility: "team",
   });
 }
 const dupGraph = await panel("/code-graph/create", {
-  team_id: teamId, repo_url: "https://github.com/component/escape-html.git", branch: "master", repo_name: dupName,
+  team_id: teamId, repo_url: PROBE_URL, branch: PROBE_BRANCH, repo_name: dupName,
 });
 const dupGraphId = dupGraph.code_graph_id || dupGraph.knowledge_id;
+if (setup.repos.some((r) => r.code_graph_id === dupGraphId)) {
+  throw new Error(
+    `refusing to run: the probe resolved to ${dupGraphId}, which the evaluation workspace ` +
+      `is bound to. Deleting it would break the dataset — pick a repository the dataset does not use.`,
+  );
+}
 let dupStatus = "unknown";
 for (let i = 0; i < 90; i++) {
   const detail = await panel("/code-graph/get", { code_graph_id: dupGraphId });
@@ -237,6 +254,18 @@ for (let i = 0; i < 90; i++) {
   await sleep(2_000);
 }
 await panel("/code-graph/register-meta", { team_id: teamId, code_graph_id: dupGraphId }).catch(() => {});
+
+// Every previous run left a binding to an index it then deleted. Those are what make a
+// "healthy" rebuild report `partial: true` before anything has been broken on purpose,
+// so clear them before binding the fresh one.
+const probeDetail = (await ks("/workspace/repository/get", { repository_id: dupRepo.repository_id })).data;
+for (const asset of probeDetail?.assets ?? []) {
+  if (asset.asset_type !== "code_graph" || asset.asset_id === dupGraphId) continue;
+  await panel("/workspace/asset/unbind", {
+    team_id: teamId, repository_id: dupRepo.repository_id, asset_type: "code_graph", asset_id: asset.asset_id,
+  }).catch(() => {});
+}
+
 await panel("/workspace/asset/bind", {
   team_id: teamId, repository_id: dupRepo.repository_id, asset_type: "code_graph", asset_id: dupGraphId,
 });
@@ -245,14 +274,25 @@ const wsC = await panel("/workspace/create", {
   team_id: teamId, name: `${prefix} · partial C`,
   description: "Phase 2B.5 partial-failure check", visibility: "team",
 });
+// Workspace creation is idempotent by name, so a re-run inherits whatever the last one
+// left behind — including a repository whose index this script deleted on purpose. Reset
+// the membership so "healthy" really is healthy and the comparison below means something.
+const staleMembers = (await panel("/workspace/repository/list", { workspace_id: wsC.workspace_id, limit: 200 })).items ?? [];
+for (const member of staleMembers) {
+  await panel("/workspace/repository/unbind", {
+    team_id: teamId, workspace_id: wsC.workspace_id, repository_id: member.repository_id,
+  });
+}
 for (const [i, repositoryId] of [byKey.get("send").repository_id, dupRepo.repository_id].entries()) {
-  await panel("/workspace/repository/bind", { team_id: teamId, workspace_id: wsC.workspace_id, repository_id, position: i });
+  await panel("/workspace/repository/bind", {
+    team_id: teamId, workspace_id: wsC.workspace_id, repository_id: repositoryId, position: i,
+  });
 }
 const healthy = await rebuild(wsC.workspace_id);
 console.log(`  healthy rebuild: ${healthy.relations.length} relations, partial=${healthy.stats.partial}`);
 
 // Destroy the probe's index through the production delete path.
-await panel("/code-graph/delete", { code_graph_id: dupGraphId });
+await panel("/code-graph/delete", { code_graph_ids: [dupGraphId] });
 const broken = await rebuild(wsC.workspace_id);
 const stillThere = await ks("/workspace/relations/search", { workspace_id: wsC.workspace_id, limit: 100 });
 console.log(

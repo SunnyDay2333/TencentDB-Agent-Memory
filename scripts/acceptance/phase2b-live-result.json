@@ -1,0 +1,527 @@
+{
+  "timestamp": "2026-08-20T14:37:26.124Z",
+  "commit": "fd1cbea2ce32fd344dd17a95609a267036c1c01e",
+  "phase": "2B.5",
+  "workspace_id": "ws-h61u4o2u",
+  "knowledge_base_url": "http://127.0.0.1:8424/v3",
+  "repository_count": 12,
+  "relation_count": 57,
+  "relations_by_type": {
+    "package_dependency": 26,
+    "import_dependency": 31
+  },
+  "package_metrics": {
+    "ground_truth": "package.json fetched from raw.githubusercontent.com at the indexed commit",
+    "ground_truth_edges": 26,
+    "tp": 26,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1,
+    "recall": 1,
+    "f1": 1,
+    "missing": [],
+    "unexpected": []
+  },
+  "import_manual_validation": {
+    "total": 31,
+    "sampled": 31,
+    "verified": 31,
+    "false_positive": 0
+  },
+  "http_manual_validation": {
+    "total": 0,
+    "sampled": 0,
+    "verified": 0,
+    "false_positive": 0,
+    "known_false_negative": 43,
+    "known_false_negative_basis": "endpoints of four real Express applications this layer cannot reach: 15 invisible to the engine, 28 on routers with no readable mount"
+  },
+  "provenance": {
+    "evidence_checked": 114,
+    "matched_real_source": 114,
+    "unverifiable": 0,
+    "mismatched": 0,
+    "mismatches": []
+  },
+  "rebuild": {
+    "relation_count": 57,
+    "partial": false,
+    "idempotent": true,
+    "duplicate_relation_ids": 0,
+    "latencies_ms": [
+      49,
+      38,
+      22
+    ],
+    "total_latency_ms": 49
+  },
+  "negative_cases_passed": 7,
+  "negative_cases_total": 7,
+  "negative_cases": [
+    {
+      "name": "every relation carries its type's required evidence",
+      "passed": true,
+      "detail": "0 without"
+    },
+    {
+      "name": "no symbol-level edge without a package match",
+      "passed": true,
+      "detail": "0 found"
+    },
+    {
+      "name": "no http_call on path agreement alone",
+      "passed": true,
+      "detail": "0 found"
+    },
+    {
+      "name": "every package edge quotes a package.json",
+      "passed": true,
+      "detail": "0 from other files"
+    },
+    {
+      "name": "confidence equals the sum of its signals",
+      "passed": true
+    },
+    {
+      "name": "every edge in the unrelated workspace is quoted from a manifest (ws-86dpprsj)",
+      "passed": true,
+      "detail": "0 unsupported of 1"
+    },
+    {
+      "name": "the unrelated workspace stays at or below 1 edge(s)",
+      "passed": true,
+      "detail": "1 found"
+    }
+  ],
+  "negative_workspace": {
+    "workspace_id": "ws-86dpprsj",
+    "repository_count": 10,
+    "covered": 10,
+    "manifests": 10,
+    "candidates": 1,
+    "relations": 1,
+    "ceiling": 1,
+    "edges": [
+      {
+        "edge": "P2A Live · id-service → P2A Live · cli-admin",
+        "type": "package_dependency",
+        "manifest_backed": true,
+        "dependency": "package.json:47 \"commander\": \"14.0.3\",",
+        "provider": "package.json:2 \"name\": \"commander\","
+      }
+    ]
+  },
+  "agent_tools": {
+    "tools_listed": [
+      "list_repositories",
+      "search_code",
+      "code_callers",
+      "code_callees",
+      "find_cross_repository_relations",
+      "search_wikis"
+    ],
+    "relation_tool_present": true,
+    "description_mentions_verified": true,
+    "description_disclaims_multi_hop": true,
+    "calls": {
+      "all": {
+        "returned": 57,
+        "scopes": [
+          "workspace"
+        ],
+        "types": [
+          "package_dependency",
+          "import_dependency"
+        ],
+        "supported": [
+          "package_dependency",
+          "import_dependency",
+          "http_call"
+        ]
+      },
+      "package only": {
+        "returned": 26,
+        "scopes": [
+          "workspace"
+        ],
+        "types": [
+          "package_dependency"
+        ],
+        "supported": [
+          "package_dependency",
+          "import_dependency",
+          "http_call"
+        ]
+      },
+      "http only": {
+        "returned": 0,
+        "scopes": [],
+        "types": [],
+        "supported": [
+          "package_dependency",
+          "import_dependency",
+          "http_call"
+        ]
+      },
+      "repository filtered": {
+        "returned": 27,
+        "scopes": [
+          "workspace"
+        ],
+        "types": [
+          "package_dependency",
+          "import_dependency"
+        ],
+        "supported": [
+          "package_dependency",
+          "import_dependency",
+          "http_call"
+        ]
+      },
+      "import only": {
+        "returned": 31,
+        "scopes": [
+          "workspace"
+        ],
+        "types": [
+          "import_dependency"
+        ],
+        "supported": [
+          "package_dependency",
+          "import_dependency",
+          "http_call"
+        ]
+      }
+    },
+    "scope_ok": true
+  },
+  "graph": {
+    "nodes": 12,
+    "edges": 51,
+    "by_type": {
+      "import_dependency": 25,
+      "package_dependency": 26
+    }
+  },
+  "lifecycle": {
+    "checks_passed": 19,
+    "checks_total": 19,
+    "isolation": {
+      "workspace_a": "ws-h61u4o2u",
+      "workspace_b": "ws-457vk7qv",
+      "relations_a": 57,
+      "relations_b": 6,
+      "shared_ids": 0,
+      "b_edges": [
+        "send>escape-html:import_dependency",
+        "send>escape-html:package_dependency",
+        "send>etag:import_dependency",
+        "send>etag:package_dependency",
+        "send>fresh:import_dependency",
+        "send>fresh:package_dependency"
+      ],
+      "cross_tenant_read_blocked": true,
+      "cross_tenant_rebuild_blocked": true
+    },
+    "membership": {
+      "before": 6,
+      "after_remove": 4,
+      "removed_count": 2,
+      "edges_touching_removed": 2,
+      "after_readd": 6,
+      "ids_restored": true
+    },
+    "refresh": {
+      "code_graph_id": "cg-6bz4y2sc",
+      "sync_status": "ready",
+      "relations_before": 6,
+      "relations_after": 6,
+      "stale_marked": 0,
+      "ids_stable": true
+    },
+    "partial_failure": {
+      "workspace": "ws-u3a2z598",
+      "probe_repository": "repo-6wtdgcdp",
+      "probe_graph": "cg-r604rlqr",
+      "probe_graph_status_before_delete": "ready",
+      "relations_when_healthy": 2,
+      "relations_after_break": 2,
+      "partial": true,
+      "failures": [
+        {
+          "repository_id": "repo-6wtdgcdp",
+          "repository_name": "P2B Live · mime-types (partial-failure probe)",
+          "asset_id": "cg-r604rlqr",
+          "reason": "not_found"
+        }
+      ],
+      "stale_marked": 0,
+      "removed": 0
+    },
+    "checks": [
+      {
+        "name": "the same repository pair gets a different id in each Workspace",
+        "passed": true,
+        "detail": "0 shared ids"
+      },
+      {
+        "name": "A's query returns none of B's relations",
+        "passed": true,
+        "detail": "0 leaked"
+      },
+      {
+        "name": "B's query returns none of A's relations",
+        "passed": true,
+        "detail": "0 leaked"
+      },
+      {
+        "name": "every relation in B is between B's repositories",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "name": "another tenant cannot read this Workspace's relations",
+        "passed": true,
+        "detail": "code=404 workspace not found"
+      },
+      {
+        "name": "another tenant cannot rebuild this Workspace",
+        "passed": true,
+        "detail": "code=404"
+      },
+      {
+        "name": "edges touching the removed repository are gone",
+        "passed": true,
+        "detail": "0 survived (even with include_stale)"
+      },
+      {
+        "name": "edges not touching it are untouched",
+        "passed": true,
+        "detail": "0 lost"
+      },
+      {
+        "name": "the removal is reported",
+        "passed": true,
+        "detail": "removed_count=2, expected 2"
+      },
+      {
+        "name": "workspace A is unaffected by B's membership change",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "name": "re-binding restores the identical relation ids",
+        "passed": true,
+        "detail": "6 vs 6"
+      },
+      {
+        "name": "a re-indexed graph needs no re-binding",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "name": "re-indexing does not churn relation ids",
+        "passed": true,
+        "detail": null
+      },
+      {
+        "name": "re-indexing marks nothing stale",
+        "passed": true,
+        "detail": "stale=0"
+      },
+      {
+        "name": "an unreadable index does not empty the Workspace graph",
+        "passed": true,
+        "detail": "2 of 2 survived"
+      },
+      {
+        "name": "nothing is marked stale on the strength of a missing index",
+        "passed": true,
+        "detail": "stale=0"
+      },
+      {
+        "name": "nothing is deleted on the strength of a missing index",
+        "passed": true,
+        "detail": "removed=0"
+      },
+      {
+        "name": "the failure is reported rather than swallowed",
+        "passed": true,
+        "detail": "failures=1 partial=true"
+      },
+      {
+        "name": "the other Workspaces are unaffected",
+        "passed": true,
+        "detail": null
+      }
+    ]
+  },
+  "performance": {
+    "rows": [
+      {
+        "repositories": 5,
+        "workspace_id": "ws-6icrpxo6",
+        "covered": 5,
+        "manifests": 5,
+        "exported_symbols": 0,
+        "routes": 0,
+        "route_mounts": 0,
+        "http_client_calls": 0,
+        "files_scanned": 18,
+        "candidates": 15,
+        "verified": 15,
+        "latencies_ms": [
+          20,
+          13,
+          12
+        ],
+        "median_total_ms": 13,
+        "load_ms": 1,
+        "index_ms": 6,
+        "discovery_ms": 1,
+        "verification_ms": 0,
+        "persist_ms": 4,
+        "per_repository_ms": 2.6
+      },
+      {
+        "repositories": 10,
+        "workspace_id": "ws-wtj624a3",
+        "covered": 10,
+        "manifests": 10,
+        "exported_symbols": 0,
+        "routes": 0,
+        "route_mounts": 0,
+        "http_client_calls": 0,
+        "files_scanned": 23,
+        "candidates": 42,
+        "verified": 42,
+        "latencies_ms": [
+          20,
+          16,
+          17
+        ],
+        "median_total_ms": 17,
+        "load_ms": 0,
+        "index_ms": 6,
+        "discovery_ms": 0,
+        "verification_ms": 0,
+        "persist_ms": 10,
+        "per_repository_ms": 1.7
+      },
+      {
+        "repositories": 12,
+        "workspace_id": "ws-jzf7lkf1",
+        "covered": 12,
+        "manifests": 12,
+        "exported_symbols": 0,
+        "routes": 0,
+        "route_mounts": 0,
+        "http_client_calls": 0,
+        "files_scanned": 27,
+        "candidates": 57,
+        "verified": 57,
+        "latencies_ms": [
+          27,
+          16,
+          17
+        ],
+        "median_total_ms": 17,
+        "load_ms": 1,
+        "index_ms": 4,
+        "discovery_ms": 1,
+        "verification_ms": 0,
+        "persist_ms": 10,
+        "per_repository_ms": 1.417
+      }
+    ],
+    "per_repository_growth": 0.545
+  },
+  "route_survey": {
+    "workspace_id": "ws-ycvs3tf7",
+    "repositories": [
+      {
+        "key": "devconnector",
+        "url": "https://github.com/bradtraversy/devconnector_2.0.git",
+        "branch": "master",
+        "status": "ready",
+        "files": 56,
+        "nodes": 432,
+        "commit": "0da5372c1f26",
+        "repository_id": "repo-t5wsn5l6",
+        "code_graph_id": "cg-7bol5xd0"
+      },
+      {
+        "key": "express-boilerplate",
+        "url": "https://github.com/hagopj13/node-express-boilerplate.git",
+        "branch": "master",
+        "status": "ready",
+        "files": 56,
+        "nodes": 306,
+        "commit": "179ae84efec6",
+        "repository_id": "repo-8i1xh6kl",
+        "code_graph_id": "cg-7kd7tokk"
+      },
+      {
+        "key": "realworld-express",
+        "url": "https://github.com/gothinkster/node-express-realworld-example-app.git",
+        "branch": "master",
+        "status": "ready",
+        "files": 39,
+        "nodes": 187,
+        "commit": "30b68e1e8814",
+        "repository_id": "repo-g5uzlkis",
+        "code_graph_id": "cg-o1rqj9j9"
+      },
+      {
+        "key": "json-server",
+        "url": "https://github.com/typicode/json-server.git",
+        "branch": "main",
+        "status": "ready",
+        "files": 20,
+        "nodes": 205,
+        "commit": "89a34a44b7a6",
+        "repository_id": "repo-u39mo3kk",
+        "code_graph_id": "cg-fj3bgblm"
+      }
+    ],
+    "routes_indexed": 22,
+    "mounts_seen": 7,
+    "mounts_followed": 6,
+    "routes_with_composed_prefix": 21,
+    "routes_dropped_unmounted": 28,
+    "mount_follow_rate": 0.8571428571428571,
+    "endpoints_served": 65,
+    "endpoints_engine_visible": 50,
+    "endpoints_correct": 22,
+    "route_precision": 1,
+    "route_recall": 0.3384615384615385,
+    "endpoint_ground_truth": {
+      "devconnector": {
+        "served": 22,
+        "engine_visible": 21,
+        "correctly_indexed": 21,
+        "note": "app.use('/api/x', require(...)) — every prefix composed"
+      },
+      "express-boilerplate": {
+        "served": 14,
+        "engine_visible": 9,
+        "correctly_indexed": 0,
+        "note": "router.use(route.path, route.route) in a loop — prefix comes from data"
+      },
+      "realworld-express": {
+        "served": 20,
+        "engine_visible": 20,
+        "correctly_indexed": 1,
+        "note": "Router().use('/api', api) chained on an anonymous router — no mount node"
+      },
+      "json-server": {
+        "served": 9,
+        "engine_visible": 0,
+        "correctly_indexed": 0,
+        "note": "app built inside createApp() — no route nodes"
+      }
+    }
+  },
+  "evidence_integrity_problems": [],
+  "failures_summary": []
+}

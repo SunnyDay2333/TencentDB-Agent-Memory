@@ -15,6 +15,8 @@
  * requests against the knowledge service.
  */
 
+import { pathToFileURL } from "node:url";
+
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -93,8 +95,12 @@ export function createMcpServer(httpOpts: HttpClientOptions): Server {
   return server;
 }
 
-// Start server when run directly
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Start server when run directly.
+//
+// `pathToFileURL` rather than string-concatenating `file://`: `import.meta.url`
+// percent-encodes the path, so a checkout under a directory with a space or a non-ASCII
+// name never matched, and the entry point silently did nothing at all.
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const baseUrl = process.env.KNOWLEDGE_API_URL || "http://localhost:8421";
   const token = process.env.KNOWLEDGE_API_TOKEN;
   const serviceId = process.env.KNOWLEDGE_SERVICE_ID || process.env.TDAI_SERVICE_ID;

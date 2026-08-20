@@ -350,20 +350,56 @@ record("every package edge quotes a package.json", packageFromProse.length === 0
 // Confidence must be reproducible from the listed signals.
 record("confidence equals the sum of its signals", integrityProblems.filter((p) => p.includes("≠")).length === 0);
 
-// A whole Workspace that must produce nothing: Phase 2A's ten real libraries, chosen
-// for being topically distinct, none of which depends on another. Anything discovered
-// there is either a real dependency nobody noticed or a false positive — and either way
-// it has to be looked at, which is why the edges are printed rather than counted.
+// A second, unrelated Workspace as a control: Phase 2A's ten real libraries, picked
+// for being topically distinct. Anything found there has to be either a real dependency
+// or a false positive, so each edge is printed with the manifest line behind it and
+// checked for self-consistency — the dependency key quoted from the source manifest must
+// equal the package name quoted from the target manifest.
+//
+// The first run of this check found exactly one edge and it was REAL: uuidjs/uuid
+// declares "commander": "14.0.3" in devDependencies and tj/commander.js publishes
+// `commander`, both confirmed against raw.githubusercontent.com. So the assertion is
+// not "zero edges" — it is "no edge that a manifest does not literally support", plus a
+// ceiling (NEGATIVE_WS_MAX) so a sudden crop of new edges fails the run and gets looked
+// at rather than being absorbed silently.
 const negativeWorkspace = process.env.NEGATIVE_WS;
 if (negativeWorkspace) {
+  const ceiling = Number(process.env.NEGATIVE_WS_MAX ?? 0);
   const unrelated = await post("/workspace/relations/rebuild", { workspace_id: negativeWorkspace });
-  const found = unrelated.relations.map(
-    (r) => `${r.source.repositoryId}→${r.target.repositoryId} (${r.type})`,
+  const names = new Map(
+    ((await post("/workspace/repository/list", { workspace_id: negativeWorkspace, limit: 200 })).items ?? []).map(
+      (r) => [r.repository_id, r.name],
+    ),
+  );
+  const rows = unrelated.relations.map((r) => {
+    const dependency = r.evidence.find((e) => e.kind === "package_manifest_dependency");
+    const provider = r.evidence.find((e) => e.kind === "package_manifest_name");
+    const consistent =
+      Boolean(dependency && provider) &&
+      dependency.file.endsWith("package.json") &&
+      provider.file.endsWith("package.json") &&
+      dependency.metadata?.dependency_name === provider.metadata?.package_name;
+    return {
+      edge: `${names.get(r.source.repositoryId) ?? r.source.repositoryId} → ${names.get(r.target.repositoryId) ?? r.target.repositoryId}`,
+      type: r.type,
+      manifest_backed: consistent,
+      dependency: dependency ? `${dependency.file}:${dependency.line} ${dependency.snippet}` : null,
+      provider: provider ? `${provider.file}:${provider.line} ${provider.snippet}` : null,
+    };
+  });
+  for (const row of rows) {
+    console.log(`  ${row.manifest_backed ? "manifest-backed" : "UNSUPPORTED"}  ${row.edge} (${row.type})`);
+    if (row.dependency) console.log(`      ${row.dependency}   ⟶   ${row.provider}`);
+  }
+  record(
+    `every edge in the unrelated workspace is quoted from a manifest (${negativeWorkspace})`,
+    rows.every((r) => r.manifest_backed),
+    `${rows.filter((r) => !r.manifest_backed).length} unsupported of ${rows.length}`,
   );
   record(
-    `ten unrelated real repositories produce no relation (${negativeWorkspace})`,
-    unrelated.relations.length === 0,
-    found.length ? found.join(", ") : `${unrelated.stats.workspace_repository_count} repositories, 0 edges`,
+    `the unrelated workspace stays at or below ${ceiling} edge(s)`,
+    rows.length <= ceiling,
+    `${rows.length} found`,
   );
   report.negative_workspace = {
     workspace_id: negativeWorkspace,
@@ -372,7 +408,8 @@ if (negativeWorkspace) {
     manifests: unrelated.stats.manifest_count,
     candidates: unrelated.stats.candidate_count,
     relations: unrelated.relations.length,
-    edges: found,
+    ceiling,
+    edges: rows,
   };
 }
 
