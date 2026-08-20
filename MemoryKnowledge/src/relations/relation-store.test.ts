@@ -320,6 +320,81 @@ describe("rebuild lifecycle — partial failure must not empty the graph", () =>
     expect(outcome.kind).toBe("workspace_not_found");
   });
 
+  it("takes a removed repository's relations with it, without touching the rest", async () => {
+    // Unbinding a Repository is the caller ASSERTING that it is no longer part of this
+    // Workspace. That is not the same uncertainty as an index that would not open, and
+    // it gets the opposite treatment: the edges go, rather than lingering as verified
+    // answers about repositories the Workspace no longer contains.
+    const ws = makeWorkspace();
+    const a = makeRepository("gateway");
+    const b = makeRepository("auth-sdk");
+    const c = makeRepository("billing");
+    for (const repo of [a, b, c]) {
+      harness.service.bindRepository(SERVICE_A, ws.workspace_id, repo.repository_id);
+    }
+
+    const leaving = relation({
+      workspaceId: ws.workspace_id,
+      sourceRepositoryId: a.repository_id,
+      targetRepositoryId: b.repository_id,
+    });
+    const staying = relation({
+      workspaceId: ws.workspace_id,
+      sourceRepositoryId: a.repository_id,
+      targetRepositoryId: c.repository_id,
+    });
+    store.upsertMany(SERVICE_A, [leaving, staying]);
+
+    harness.service.unbindRepository(SERVICE_A, ws.workspace_id, b.repository_id);
+
+    const manager = new CrossRepositoryRelationManager({
+      workspaceService: harness.service,
+      assetStore: harness.assetStore,
+      relationStore: store,
+      loadCodeGraph: async () => null,
+    });
+    const outcome = await manager.rebuild({ serviceId: SERVICE_A, workspaceId: ws.workspace_id });
+    if (outcome.kind !== "ok") throw new Error("rebuild failed");
+
+    expect(outcome.response.stats.removed_count).toBe(1);
+    expect(store.getById(SERVICE_A, leaving.relationId)).toBeNull();
+    // The other edge is untouched — no graph loaded, so nothing is known about it.
+    expect(store.getById(SERVICE_A, staying.relationId)).not.toBeNull();
+    expect(store.getById(SERVICE_A, staying.relationId)!.status).toBe("verified");
+  });
+
+  it("removes an out-of-workspace edge even when the caller skipped the stale pass", async () => {
+    // `skipStale` withholds an opinion about EVIDENCE. Membership is not an opinion.
+    const ws = makeWorkspace();
+    const a = makeRepository("gateway");
+    const b = makeRepository("auth-sdk");
+    harness.service.bindRepository(SERVICE_A, ws.workspace_id, a.repository_id);
+
+    const orphan = relation({
+      workspaceId: ws.workspace_id,
+      sourceRepositoryId: a.repository_id,
+      targetRepositoryId: b.repository_id,
+    });
+    store.upsertMany(SERVICE_A, [orphan]);
+
+    const manager = new CrossRepositoryRelationManager({
+      workspaceService: harness.service,
+      assetStore: harness.assetStore,
+      relationStore: store,
+      loadCodeGraph: async () => null,
+    });
+    const outcome = await manager.rebuild({
+      serviceId: SERVICE_A,
+      workspaceId: ws.workspace_id,
+      skipStale: true,
+    });
+    if (outcome.kind !== "ok") throw new Error("rebuild failed");
+
+    expect(outcome.response.stats.removed_count).toBe(1);
+    expect(outcome.response.stats.stale_marked_count).toBe(0);
+    expect(store.getById(SERVICE_A, orphan.relationId)).toBeNull();
+  });
+
   it("treats a repository with no code graph as nothing to look at, not a failure", async () => {
     const ws = makeWorkspace();
     const repo = makeRepository("docs-only");

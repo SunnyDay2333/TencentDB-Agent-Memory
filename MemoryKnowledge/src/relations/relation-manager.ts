@@ -22,6 +22,14 @@
  * A repository whose graph failed to open proves nothing about its dependencies. Marking
  * its relations stale would let one transient index failure erase a workspace's graph —
  * exactly the outcome §29 forbids.
+ *
+ * MEMBERSHIP is a different question and gets a different answer. "This repository's
+ * index would not open" is uncertainty; "this repository is no longer in the Workspace"
+ * is a fact the caller just asserted. A relation with an endpoint outside the current
+ * membership is not a weaker claim about this Workspace's graph — it is not part of it
+ * at all, so it is DELETED rather than marked stale. Deleting is safe precisely because
+ * relation ids are deterministic: re-bind the repository, rebuild, and the identical row
+ * comes back.
  */
 
 import { createLogger } from "../logger.js";
@@ -85,6 +93,8 @@ export interface RelationRebuildStats {
   /** Verified relations actually written (equals `verified_count` on success). */
   upserted_count: number;
   stale_marked_count: number;
+  /** Relations deleted because an endpoint is no longer a member of the Workspace. */
+  removed_count: number;
 
   by_type: Record<string, RelationTypeStats>;
 
@@ -285,7 +295,22 @@ export class CrossRepositoryRelationManager {
     }
     const upserted = this.relationStore.upsertMany(params.serviceId, toWrite);
 
-    // ── 6. Staleness — only where this rebuild could actually see. ──
+    // ── 6a. Membership — a repository that left the Workspace takes its edges with it. ──
+    // Runs regardless of `skipStale`: that flag withholds an opinion about evidence,
+    // and this is not an opinion. An edge into a repository the Workspace no longer
+    // contains is not a weaker claim, it is out of scope.
+    const memberRepositoryIds = new Set(repositories.map((r) => r.repository.repository_id));
+    const orphaned = existing
+      .filter(
+        (row) =>
+          !memberRepositoryIds.has(row.sourceRepositoryId) ||
+          !memberRepositoryIds.has(row.targetRepositoryId),
+      )
+      .map((row) => row.relationId);
+    const removedCount = this.relationStore.deleteByIds(params.serviceId, orphaned);
+    const orphanedIds = new Set(orphaned);
+
+    // ── 6b. Staleness — only where this rebuild could actually see. ──
     let staleMarked = 0;
     if (!params.skipStale) {
       const produced = new Set(toWrite.map((r) => r.relationId));
@@ -293,6 +318,8 @@ export class CrossRepositoryRelationManager {
       for (const row of existing) {
         if (produced.has(row.relationId)) continue;
         if (row.status === "stale") continue;
+        // Already gone — deleting and then marking stale would double-count it.
+        if (orphanedIds.has(row.relationId)) continue;
         // BOTH ends must have been read this run. Anything else and we are not entitled
         // to an opinion — see the class comment.
         const bothCovered =
@@ -341,6 +368,7 @@ export class CrossRepositoryRelationManager {
           rejected_count: rejectedCount,
           upserted_count: upserted,
           stale_marked_count: staleMarked,
+          removed_count: removedCount,
 
           by_type: byType,
 
