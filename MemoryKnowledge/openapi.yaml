@@ -1536,8 +1536,10 @@ paths:
         CodeGraph and are reached through `code/callers` and `code/callees`; this layer
         never copies graph nodes. A caller that wants both composes them at read time.
 
-        There is no traversal depth. One edge is a fact; a chain of edges of different
-        types and confidences is an inference this phase has not defined a rule for.
+        There is no traversal depth HERE. One edge is a fact; a chain of edges is an
+        inference, and it is only sound under an explicit composition rule per ordered
+        pair of relation types. Those rules and the traversal that applies them live at
+        `/workspace/relations/paths`, which returns each join's rule and its evidence.
       operationId: getWorkspaceRelationGraph
       requestBody:
         required: true
@@ -1554,6 +1556,88 @@ paths:
           description: Workspace not found
         '503':
           description: Relation search is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/relations/paths:
+    post:
+      tags: [Workspace]
+      summary: Compose verified relations into evidence-backed paths
+      description: |
+        Chains the relations a rebuild already verified into paths, under an EXPLICIT
+        composition rule for every ordered pair of relation types. Connectivity in the
+        relation graph is not implication, so the rule — not the traversal — is what
+        decides what a chain may claim.
+
+        Paths are DERIVED per request. Nothing is stored: no path table, no second graph
+        store, no cache to invalidate. A path stops existing the moment the relation
+        under it does, which is why a rebuild, an unbind or a re-index needs no path
+        maintenance at all.
+
+        Each path carries exactly one `semantic`:
+
+        | semantic | means | produced by |
+        | --- | --- | --- |
+        | `static_dependency` | every hop is a build-time or source-level reference, so the source repository's static closure reaches the target — at REPOSITORY granularity | package/import hops only |
+        | `request_flow` | a client call site issues this request when it executes | a SINGLE verified `http_call` edge |
+        | `graph_connectivity` | the edges connect and nothing stronger is claimed | any chain that mixes a static hop with an HTTP hop, and any two chained HTTP hops |
+
+        **Multi-hop `request_flow` is NOT IMPLEMENTED.** Joining two HTTP calls would
+        need the first route's handler to reach the second call site — an
+        intra-repository control-flow fact no relation records — so two HTTP hops
+        compose to `graph_connectivity`.
+
+        This endpoint performs no change-impact analysis, no blast-radius scoring, no
+        runtime tracing and no data-flow analysis, and it never proves that any code ran.
+
+        `confidence` is `min(edge confidences) x PRODUCT(join factors)`, so it can never
+        exceed the weakest edge and can only fall as hops are added. `confidence_basis`
+        publishes both terms so the arithmetic is reproducible by hand.
+
+        **Read `coverage` before concluding anything from `found`.** The relation graph is
+        high-precision and deliberately incomplete (HTTP route recall measured at 0.338
+        on real applications), so `found: false` means only that no verified path exists
+        in the currently indexed static relation graph. It is NOT evidence that no
+        dependency exists between the two repositories.
+      operationId: findWorkspaceRelationPaths
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRelationPathRequest'
+      responses:
+        '200':
+          description: "Success (including `found: false`)"
+        '400':
+          description: "Bad id namespace, unknown relation type or unknown path semantic"
+        '404':
+          description: "Workspace not found, or an endpoint repository is not a member of it"
+        '503':
+          description: "Path composition is not wired on this deployment"
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/relations/paths/bounds:
+    post:
+      tags: [Workspace]
+      summary: Server-side traversal bounds for path composition
+      description: |
+        The defaults and hard maxima the path endpoint enforces, so an integrator can read
+        them rather than discover them by being clamped. A request may lower any bound and
+        can never raise one past its hard maximum.
+      operationId: getWorkspaceRelationPathBounds
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: "Missing tenant header"
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -2095,6 +2179,93 @@ components:
         workspace_id:
           type: string
           pattern: "^ws-[0-9a-z]{8}$"
+
+    WorkspacePathSemantic:
+      type: string
+      description: >-
+        What a composed path is allowed to claim. `graph_connectivity` is the bottom of
+        the lattice: any chain that mixes kinds of claim falls to it. `request_flow` is
+        reachable at ONE hop only, from a single verified http_call edge.
+      enum:
+        - graph_connectivity
+        - static_dependency
+        - request_flow
+
+    WorkspaceRelationPathRequest:
+      type: object
+      required: [workspace_id, from_repository_id]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        from_repository_id:
+          type: string
+          pattern: "^repo-[0-9a-z]{8}$"
+          description: "Start of the path. Must be a member of this workspace."
+        to_repository_id:
+          type: string
+          pattern: "^repo-[0-9a-z]{8}$"
+          description: >-
+            End of the path. Omit for source expansion. Every repository reachable from
+            the start within `max_hops`.
+        relation_types:
+          type: array
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/CrossRepositoryRelationType'
+          description: "Optional: only let these relation types take part in a path."
+        semantics:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/WorkspacePathSemantic'
+          description: "Optional: keep only paths whose composed semantic is in this set."
+        semantic:
+          $ref: '#/components/schemas/WorkspacePathSemantic'
+        max_hops:
+          type: integer
+          default: 3
+          minimum: 1
+          maximum: 5
+          description: "Clamped server-side. 5 is a hard maximum, not a suggestion."
+        max_paths:
+          type: integer
+          default: 25
+          minimum: 1
+          maximum: 200
+          description: >-
+            How many paths to RETURN. Traversal is bounded separately, and the paths
+            returned are the best-ranked of those explored, not the first ones found.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: "Alias for `max_paths`."
+        min_confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: >-
+            INTERNAL. Prunes during traversal. Not forwarded from the Agent tool: a knob
+            that silently reshapes what "no path" means between two identical questions
+            does not belong on an Agent surface.
+        max_expansions:
+          type: integer
+          minimum: 1
+          maximum: 50000
+          description: "INTERNAL. Traversal work bound. Not forwarded from the Agent tool."
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: "INTERNAL. Traversal deadline. Not forwarded from the Agent tool."
+        debug:
+          type: boolean
+          default: false
+          description: >-
+            OPERATOR ONLY. Returns the rejected-composition log — why the rules said no.
+            That is a view of the rules, not an answer, and it is not reachable from the
+            Agent tool.
 
     WorkspaceCodeSearchRequest:
       type: object

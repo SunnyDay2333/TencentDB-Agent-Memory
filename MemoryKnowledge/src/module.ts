@@ -51,6 +51,7 @@ import {
   CrossRepositoryRelationManager,
   SqliteWorkspaceRelationStore,
   WorkspaceRelationSearchService,
+  WorkspacePathSearchService,
 } from "./relations/index.js";
 
 const log = createLogger("knowledge-module");
@@ -97,6 +98,11 @@ export interface KnowledgeModule {
   relationManager: CrossRepositoryRelationManager;
   /** Read side of the relation layer: list / filter / graph view. */
   relationSearch: WorkspaceRelationSearchService;
+  /**
+   * Phase 2C: composes verified relations into evidence-backed paths, derived per
+   * query. Reads the same relation store; writes nothing and stores no paths.
+   */
+  pathSearch: WorkspacePathSearchService;
   /** Repository routing profiles — the only writer of the profile / FTS tables. */
   repositoryProfileService: RepositoryProfileService;
   /** Resolved retrieval configuration (exposed so admin routes can report it). */
@@ -400,6 +406,10 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceService,
     relationStore,
   });
+  const pathSearch = new WorkspacePathSearchService({
+    workspaceService,
+    relationStore,
+  });
 
   // Restart recovery: mark interrupted tasks as failed
   const interrupted = store.markInterruptedAsFailed();
@@ -490,6 +500,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceCodeSearch,
     relationManager,
     relationSearch,
+    pathSearch,
     repositoryProfileService,
     retrievalConfig,
     instancePool,

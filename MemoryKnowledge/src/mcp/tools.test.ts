@@ -8,6 +8,9 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 
 import { MCP_TOOLS } from "./tools.js";
@@ -38,6 +41,8 @@ describe("MCP tool registry", () => {
     expect(names).toContain("workspace_code_callers");
     expect(names).toContain("workspace_code_callees");
     expect(names).toContain("workspace_find_cross_repository_relations");
+    // Phase 2C path composition, at parity with the HTTP tool surface.
+    expect(names).toContain("workspace_find_cross_repository_paths");
   });
 
   it("keeps the workspace tools distinct from the single-graph ones", () => {
@@ -67,6 +72,65 @@ describe("MCP tool registry", () => {
     expect(tool("workspace_find_cross_repository_relations").endpoint).toBe(
       "/workspace/relations/search",
     );
+    expect(tool("workspace_find_cross_repository_paths").endpoint).toBe(
+      "/workspace/relations/paths",
+    );
+  });
+
+  it("keeps the path tool a THIN forward — no composition logic lives in src/mcp", () => {
+    // The whole guarantee of the stdio surface is that it cannot disagree with the HTTP
+    // one, and the only way to keep that true is for it to hold no rules of its own.
+    const mcpSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "tools.ts"),
+      "utf-8",
+    );
+    const serverSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "server.ts"),
+      "utf-8",
+    );
+    for (const forbidden of ["composeRelations", "WorkspacePathFinder", "buildAdjacency", "meetSemantic"]) {
+      expect(mcpSource, forbidden).not.toContain(forbidden);
+      expect(serverSource, forbidden).not.toContain(forbidden);
+    }
+  });
+
+  it("describes the path tool by what it refuses, not only by what it does", () => {
+    const description = tool("workspace_find_cross_repository_paths").description;
+    // The three semantics, and the one that is a real answer rather than a failure.
+    expect(description).toContain("static_dependency");
+    expect(description).toContain("request_flow");
+    expect(description).toContain("graph_connectivity");
+    // The refusals.
+    expect(description).toContain("NOT IMPLEMENTED");
+    expect(description).toMatch(/does NOT perform change-impact analysis/i);
+    expect(description).toMatch(/blast-radius/i);
+    expect(description).toMatch(/never proves that any code executed/i);
+    // And the sentence that stops "no path" being read as "no dependency".
+    expect(description).toContain("0.338");
+    expect(description).toMatch(/NOT evidence that no dependency exists/i);
+  });
+
+  it("offers only the relation types and semantics this build can produce", () => {
+    const props = tool("workspace_find_cross_repository_paths").inputSchema.properties as Record<
+      string,
+      { items?: { enum?: string[] }; maximum?: number }
+    >;
+    expect(props.relation_types.items?.enum).toEqual([
+      "package_dependency",
+      "import_dependency",
+      "http_call",
+    ]);
+    expect(props.semantics.items?.enum).toEqual([
+      "graph_connectivity",
+      "static_dependency",
+      "request_flow",
+    ]);
+    // The hop bound an agent sees matches the server's hard maximum.
+    expect(props.max_hops.maximum).toBe(5);
+    expect(tool("workspace_find_cross_repository_paths").inputSchema.required).toEqual([
+      "workspace_id",
+      "from_repository_id",
+    ]);
   });
 
   it("describes the relation tool as verified static edges and nothing more", () => {
@@ -111,7 +175,7 @@ describe("MCP tool registry", () => {
     expect(tool("code_explore").endpoint).toBe("/code-graph/explore");
     expect(MCP_TOOLS.filter((t) => t.name.startsWith("code_"))).toHaveLength(8);
     expect(MCP_TOOLS.filter((t) => t.name.startsWith("wiki_"))).toHaveLength(4);
-    expect(MCP_TOOLS.filter((t) => t.name.startsWith("workspace_"))).toHaveLength(6);
+    expect(MCP_TOOLS.filter((t) => t.name.startsWith("workspace_"))).toHaveLength(7);
   });
 });
 

@@ -17,8 +17,18 @@ import { Hono } from "hono";
 import type { WikiService, CodeGraphService, WorkspaceService } from "../store/index.js";
 import type { WorkspaceRetriever, WorkspaceCodeSearchService, CodeRetrievalOperation } from "../retrieval/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
-import type { WorkspaceRelationSearchService, CrossRepositoryRelationType } from "../relations/index.js";
-import { isCrossRepositoryRelationType, PHASE_2B_RELATION_TYPES } from "../relations/index.js";
+import type {
+  WorkspaceRelationSearchService,
+  WorkspacePathSearchService,
+  CrossRepositoryRelationType,
+  WorkspacePathSemantic,
+} from "../relations/index.js";
+import {
+  isCrossRepositoryRelationType,
+  isWorkspacePathSemantic,
+  PHASE_2B_RELATION_TYPES,
+  PHASE_2C_PATH_SEMANTICS,
+} from "../relations/index.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
 import { wrapOk, wrapError, isValidIdSegment, toWorkspaceRepositoryDetail } from "../api-helpers.js";
@@ -36,6 +46,8 @@ export interface ToolsRouteDeps {
   workspaceCodeSearch?: WorkspaceCodeSearchService;
   /** Optional: the relation tool only appears when relation discovery is wired. */
   relationSearch?: WorkspaceRelationSearchService;
+  /** Optional: the path tool only appears when path composition is wired. */
+  pathSearch?: WorkspacePathSearchService;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -278,6 +290,44 @@ const WORKSPACE_TOOLS: HttpToolDef[] = [
     },
   },
   {
+    name: "find_cross_repository_paths",
+    description:
+      "【跨仓库路径】把已验证的跨仓库关系**按明确的组合规则**串成一条带证据的路径，回答「A 通过哪些仓库连到 C」。" +
+      "每条路径都带 semantic，只有三种，含义严格区分：" +
+      "static_dependency（整条链都是构建期 / 源码级引用，可以说 A 的静态依赖闭包到达了 C，**粒度是仓库级**）、" +
+      "request_flow（**仅**单条已验证的 http_call 边：该调用点执行时会向对方发请求）、" +
+      "graph_connectivity（图上连通，但不能给出更强的含义，例如 package→http 这种跨构建期与运行期的组合）。" +
+      "**本工具不做影响面分析，不证明代码真的执行过，也不会把两条 HTTP 调用拼成一条运行时链路。**" +
+      "多跳 request_flow 在本版本明确不支持：那需要中间仓库内部「路由处理函数是否走到下一个调用点」的控制流事实，关系图里没有这个事实。" +
+      "每条路径都会返回每一跳的 relation、file、line、可核对的源码片段，以及每个 join 用了哪条组合规则、两端是靠仓库 / 文件 / 符号哪一级对上的。" +
+      "结果里的 coverage 必读：关系图是**高精度但不完整**的（http 路由召回率约 0.338），" +
+      "所以 found=false 只代表**当前已索引的静态关系图里没有找到路径**，不代表两个仓库之间不存在依赖。",
+    params: {
+      from_repository_id: {
+        type: "string",
+        required: true,
+        description: "起点 Repository（repo- 开头，必须属于本 Workspace）",
+      },
+      to_repository_id: {
+        type: "string",
+        required: false,
+        description: "终点 Repository。省略时返回从起点出发在 max_hops 内可达的所有 Repository。",
+      },
+      relation_types: {
+        type: "array",
+        required: false,
+        description: "可选：只允许这些关系类型参与组合，如 [\"package_dependency\", \"import_dependency\"]",
+      },
+      semantics: {
+        type: "array",
+        required: false,
+        description: "可选：只要这些语义的路径，如 [\"static_dependency\"]",
+      },
+      max_hops: { type: "integer", required: false, default: 3, description: "最大跳数，服务端上限 5" },
+      limit: { type: "integer", required: false, default: 25, description: "返回路径条数上限，服务端上限 200" },
+    },
+  },
+  {
     name: "search_wikis",
     description:
       "【跨仓库首选】一次调用检索该 Workspace 的仓库文档。服务端会自动完成：" +
@@ -306,6 +356,8 @@ const WORKSPACE_TOOL_NAMES = new Set(WORKSPACE_TOOLS.map((t) => t.name));
 const CODE_TOOL_NAMES = new Set(["search_code", "code_callers", "code_callees"]);
 /** The relation subset — gated on relation discovery actually being wired. */
 const RELATION_TOOL_NAMES = new Set(["find_cross_repository_relations"]);
+/** The path subset — gated on path composition actually being wired. */
+const PATH_TOOL_NAMES = new Set(["find_cross_repository_paths"]);
 /** Agent tool name → the code operation it runs. */
 const CODE_TOOL_OPERATION: Record<string, CodeRetrievalOperation> = {
   search_code: "search",
@@ -321,7 +373,7 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
   const app = new Hono();
   const {
     wikiService, wikiMgr, cgService, instancePool,
-    workspaceService, workspaceRetriever, workspaceCodeSearch, relationSearch,
+    workspaceService, workspaceRetriever, workspaceCodeSearch, relationSearch, pathSearch,
   } = deps;
 
   // ── POST /tools/list ──
@@ -353,7 +405,8 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
       tools = WORKSPACE_TOOLS.filter(
         (t) =>
           (workspaceCodeSearch || !CODE_TOOL_NAMES.has(t.name)) &&
-          (relationSearch || !RELATION_TOOL_NAMES.has(t.name)),
+          (relationSearch || !RELATION_TOOL_NAMES.has(t.name)) &&
+          (pathSearch || !PATH_TOOL_NAMES.has(t.name)),
       );
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "knowledge resource not found"), 404);
@@ -430,6 +483,13 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
 
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "workspace not found"), 404);
+
+      if (PATH_TOOL_NAMES.has(toolName)) {
+        if (!pathSearch) {
+          return c.json(wrapError(503, "cross-repository path composition is not available"), 503);
+        }
+        return executeWorkspacePathTool(serviceId, knowledgeId, toolParams, pathSearch);
+      }
 
       if (RELATION_TOOL_NAMES.has(toolName)) {
         if (!relationSearch) {
@@ -760,6 +820,91 @@ async function executeWorkspaceRelationTool(
 
   if (outcome.kind === "workspace_not_found") {
     return Response.json(wrapError(404, "workspace not found"), { status: 404 });
+  }
+  return Response.json(wrapOk(outcome.response));
+}
+
+/**
+ * Workspace PATH tool execution (read-only, cross-repository, derived).
+ *
+ * Reads only, like the relation tool: composing paths does not build relations, and
+ * rebuild stays a control-plane action.
+ *
+ * Two things are deliberately NOT forwarded from the Agent surface:
+ *   - `debug`, which returns the rejected-composition log. That is an operator's view of
+ *     why the rules said no, not an answer;
+ *   - `min_confidence`, `max_expansions` and `timeout_ms`, which are traversal
+ *     infrastructure knobs. Exposing them would let a caller silently reshape what
+ *     "no path" means between two identical questions — the same reasoning that keeps
+ *     routing width and rerank mode off the search tools.
+ */
+async function executeWorkspacePathTool(
+  serviceId: string,
+  workspaceId: string,
+  params: Record<string, unknown>,
+  pathSearch: WorkspacePathSearchService,
+): Promise<Response> {
+  const from = params.from_repository_id;
+  if (typeof from !== "string" || !isWorkspaceRepositoryId(from)) {
+    return Response.json(wrapError(400, "from_repository_id must be a repo- id"), { status: 400 });
+  }
+
+  const to = params.to_repository_id;
+  if (to !== undefined && to !== null && to !== "") {
+    if (typeof to !== "string" || !isWorkspaceRepositoryId(to)) {
+      return Response.json(wrapError(400, "to_repository_id must be a repo- id"), { status: 400 });
+    }
+  }
+
+  let relationTypes: CrossRepositoryRelationType[] | undefined;
+  if (params.relation_types !== undefined) {
+    if (!Array.isArray(params.relation_types)) {
+      return Response.json(wrapError(400, "relation_types must be an array"), { status: 400 });
+    }
+    const invalid = params.relation_types.filter((v) => !isCrossRepositoryRelationType(v));
+    if (invalid.length > 0) {
+      return Response.json(
+        wrapError(400, `unknown relation type: ${invalid.join(", ")}. Supported: ${PHASE_2B_RELATION_TYPES.join(", ")}`),
+        { status: 400 },
+      );
+    }
+    relationTypes = params.relation_types as CrossRepositoryRelationType[];
+  }
+
+  let semantics: WorkspacePathSemantic[] | undefined;
+  if (params.semantics !== undefined) {
+    if (!Array.isArray(params.semantics)) {
+      return Response.json(wrapError(400, "semantics must be an array"), { status: 400 });
+    }
+    const invalid = params.semantics.filter((v) => !isWorkspacePathSemantic(v));
+    if (invalid.length > 0) {
+      return Response.json(
+        wrapError(400, `unknown path semantic: ${invalid.join(", ")}. Supported: ${PHASE_2C_PATH_SEMANTICS.join(", ")}`),
+        { status: 400 },
+      );
+    }
+    semantics = params.semantics as WorkspacePathSemantic[];
+  }
+
+  const outcome = pathSearch.findPaths({
+    serviceId,
+    workspaceId,
+    fromRepositoryId: from,
+    ...(typeof to === "string" && to ? { toRepositoryId: to } : {}),
+    ...(relationTypes ? { relationTypes } : {}),
+    ...(semantics ? { semantics } : {}),
+    ...(typeof params.max_hops === "number" ? { maxHops: params.max_hops } : {}),
+    ...(typeof params.limit === "number" ? { maxPaths: params.limit } : {}),
+  });
+
+  if (outcome.kind === "workspace_not_found") {
+    return Response.json(wrapError(404, "workspace not found"), { status: 404 });
+  }
+  if (outcome.kind === "repository_not_in_workspace") {
+    return Response.json(
+      wrapError(404, `repository not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+      { status: 404 },
+    );
   }
   return Response.json(wrapOk(outcome.response));
 }

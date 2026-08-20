@@ -11,9 +11,16 @@
  *       → WorkspaceCrossRepositoryRelationStore
  *       → WorkspaceRelationGraph          crossing edges only
  *
+ * Phase 2C adds a strictly derived layer on top, in `path/`:
+ *
+ *     VerifiedRelation
+ *       → composition rules            may these two edges be joined, and what does it mean
+ *       → WorkspacePathFinder          bounded traversal, cycle-free
+ *       → VerifiedWorkspacePath        GraphPath vs SemanticPath, with evidence
+ *
  * What this layer does NOT do, stated where a reader will see it before using it:
- * multi-hop traversal, impact analysis, LLM-inferred edges, and any edge founded on
- * name or path similarity alone.
+ * impact analysis, change propagation, blast radius, LLM-inferred edges, and any edge
+ * founded on name or path similarity alone.
  */
 
 export {
@@ -123,3 +130,6 @@ export type {
   RelationGraphNode,
   WorkspaceRelationGraphView,
 } from "./workspace-relation-graph.js";
+
+// ── Phase 2C: path semantics and relation composition ──
+export * from "./path/index.js";

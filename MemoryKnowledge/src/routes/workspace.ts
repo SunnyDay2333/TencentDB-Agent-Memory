@@ -6,6 +6,7 @@
  * Bindings   (4): repository/bind / repository/unbind / asset/bind / asset/unbind
  * Query      (4): wiki/search + code/search / code/callers / code/callees
  * Relations  (3): relations/rebuild / relations/search / relations/graph
+ * Paths      (1): relations/paths                                    (Phase 2C)
  *
  * The relation endpoints are the only place this service states a fact that CROSSES a
  * repository boundary. Everything else — including code/callers and code/callees — is
@@ -45,9 +46,17 @@ import {
 import type {
   CrossRepositoryRelationManager,
   WorkspaceRelationSearchService,
+  WorkspacePathSearchService,
   CrossRepositoryRelationType,
+  WorkspacePathSemantic,
 } from "../relations/index.js";
-import { isCrossRepositoryRelationType, PHASE_2B_RELATION_TYPES } from "../relations/index.js";
+import {
+  isCrossRepositoryRelationType,
+  isWorkspacePathSemantic,
+  PHASE_2B_RELATION_TYPES,
+  PHASE_2C_PATH_SEMANTICS,
+  PATH_BOUNDS,
+} from "../relations/index.js";
 import {
   extractIdFields,
   isValidIdSegment,
@@ -78,6 +87,11 @@ export interface WorkspaceRouteDeps {
    */
   relationManager?: CrossRepositoryRelationManager;
   relationSearch?: WorkspaceRelationSearchService;
+  /**
+   * Optional for the same reason as the two above. Phase 2C composes relations into
+   * paths; without it `relations/paths` answers 503 rather than pretending.
+   */
+  pathSearch?: WorkspacePathSearchService;
   /**
    * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
    * Persisted as the Workspace's `service_url` on create so the control plane can
@@ -187,6 +201,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     workspaceCodeSearch,
     relationManager,
     relationSearch,
+    pathSearch,
     publicBaseUrl,
   } = deps;
 
@@ -489,6 +504,115 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     });
     if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
     return c.json(wrapOk({ workspace: outcome.workspace, graph: outcome.graph }));
+  });
+
+  // ═══════════════ Cross-repository paths (Phase 2C) ═══════════════
+
+  /**
+   * Compose verified relations into evidence-backed paths.
+   *
+   * Derived per request — there is no path table. A path disappears the moment the
+   * relation under it does, which is exactly what makes rebuild / unbind / re-index
+   * need no path invalidation at all.
+   *
+   * The response ALWAYS carries `coverage`, whether or not a path was found. Without it
+   * a caller cannot tell "no path in the indexed graph" from "no dependency exists",
+   * and those are very different sentences to put in front of a person.
+   */
+  app.post("/relations/paths", async (c) => {
+    if (!pathSearch) {
+      return c.json(wrapError(503, "cross-repository path composition is not available"), 503);
+    }
+    const parsed = await readRelationRequest(c);
+    if (!parsed.ok) return parsed.response;
+    const { body } = parsed;
+
+    const from = body.from_repository_id;
+    if (typeof from !== "string" || !isValidIdSegment(from)) {
+      return c.json(wrapError(400, "from_repository_id is required"), 400);
+    }
+    if (!isWorkspaceRepositoryId(from)) return badPrefix("from_repository_id", "repo-");
+
+    const to = body.to_repository_id;
+    if (to !== undefined && to !== null) {
+      if (typeof to !== "string" || !isValidIdSegment(to)) {
+        return c.json(wrapError(400, "to_repository_id must be a string"), 400);
+      }
+      if (!isWorkspaceRepositoryId(to)) return badPrefix("to_repository_id", "repo-");
+    }
+
+    let semantics: WorkspacePathSemantic[] | undefined;
+    const rawSemantics = body.semantics ?? (body.semantic !== undefined ? [body.semantic] : undefined);
+    if (rawSemantics !== undefined) {
+      if (!Array.isArray(rawSemantics)) {
+        return c.json(wrapError(400, "semantics must be string[]"), 400);
+      }
+      const invalid = rawSemantics.filter((v) => !isWorkspacePathSemantic(v));
+      if (invalid.length > 0) {
+        return c.json(
+          wrapError(
+            400,
+            `unknown path semantic: ${invalid.join(", ")}. Supported: ${PHASE_2C_PATH_SEMANTICS.join(", ")}`,
+          ),
+          400,
+        );
+      }
+      semantics = rawSemantics as WorkspacePathSemantic[];
+    }
+
+    // Every bound is clamped server-side in the finder; the route only forwards. A
+    // caller may lower a limit and can never raise one past its hard maximum.
+    const outcome = pathSearch.findPaths({
+      serviceId: parsed.serviceId,
+      workspaceId: parsed.workspaceId,
+      fromRepositoryId: from,
+      ...(typeof to === "string" ? { toRepositoryId: to } : {}),
+      ...(parsed.relationTypes ? { relationTypes: parsed.relationTypes } : {}),
+      ...(semantics ? { semantics } : {}),
+      ...(typeof body.max_hops === "number" ? { maxHops: body.max_hops } : {}),
+      ...(typeof body.max_paths === "number" ? { maxPaths: body.max_paths } : {}),
+      ...(typeof body.limit === "number" ? { maxPaths: body.limit } : {}),
+      ...(typeof body.max_expansions === "number" ? { maxExpansions: body.max_expansions } : {}),
+      ...(typeof body.timeout_ms === "number" ? { timeoutMs: body.timeout_ms } : {}),
+      ...(typeof body.min_confidence === "number" ? { minConfidence: body.min_confidence } : {}),
+      ...(body.debug === true ? { debug: true } : {}),
+    });
+
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    if (outcome.kind === "repository_not_in_workspace") {
+      return c.json(
+        wrapError(
+          404,
+          `repository not in this workspace: ${outcome.repositoryIds.join(", ")}`,
+        ),
+        404,
+      );
+    }
+    return c.json(wrapOk(outcome.response));
+  });
+
+  /** Server-side traversal bounds, so a caller can see them without probing. */
+  app.post("/relations/paths/bounds", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) {
+      return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    }
+    return c.json(
+      wrapOk({
+        max_hops: { default: PATH_BOUNDS.defaultMaxHops, hard_maximum: PATH_BOUNDS.hardMaxHops },
+        max_paths: { default: PATH_BOUNDS.defaultMaxPaths, hard_maximum: PATH_BOUNDS.hardMaxPaths },
+        max_expansions: {
+          default: PATH_BOUNDS.defaultMaxExpansions,
+          hard_maximum: PATH_BOUNDS.hardMaxExpansions,
+        },
+        timeout_ms: {
+          default: PATH_BOUNDS.defaultTimeoutMs,
+          hard_maximum: PATH_BOUNDS.hardTimeoutMs,
+        },
+        supported_path_semantics: PHASE_2C_PATH_SEMANTICS,
+        supported_relation_types: PHASE_2B_RELATION_TYPES,
+      }),
+    );
   });
 
   // ═══════════════════ Workspace ═══════════════════

@@ -194,6 +194,7 @@ describe("Agent self-discovery through the real server", () => {
     expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
       "code_callees",
       "code_callers",
+      "find_cross_repository_paths",
       "find_cross_repository_relations",
       "list_repositories",
       "search_code",

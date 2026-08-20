@@ -1,5 +1,5 @@
 /**
- * MCP tool definitions — 14 query-class tools for LLM agents.
+ * MCP tool definitions — 15 query-class tools for LLM agents.
  *
  * Tools map to knowledge API query endpoints. Management operations
  * (create/delete/sync/bind) are NOT exposed as MCP tools — those are control-plane
@@ -8,9 +8,10 @@
  * Code-Graph (8):         code_search, code_explore, code_callers, code_callees,
  *                          code_impact, code_node, code_status, code_files
  * Wiki (4):               wiki_search, wiki_read, wiki_list, wiki_graph
- * Workspace (6):          workspace_list_repositories, workspace_wiki_search,
+ * Workspace (7):          workspace_list_repositories, workspace_wiki_search,
  *                          workspace_code_search, workspace_code_callers,
- *                          workspace_code_callees, workspace_find_cross_repository_relations
+ *                          workspace_code_callees, workspace_find_cross_repository_relations,
+ *                          workspace_find_cross_repository_paths
  *
  * The `workspace_` prefix is load-bearing, not decoration. `code_callers` answers
  * "who calls this, inside ONE code graph" and its evidence is `scope: "repository"`;
@@ -19,6 +20,12 @@
  * Only `workspace_find_cross_repository_relations` returns edges that cross a repository
  * boundary, and those carry `scope: "workspace"`. Two tools with one name would make
  * that distinction invisible at exactly the moment an agent needs it.
+ *
+ * `workspace_find_cross_repository_paths` (Phase 2C) is the only tool that CHAINS those
+ * edges, and it does so under an explicit composition rule per ordered pair of relation
+ * types — never on connectivity alone. It is a thin forward to the same
+ * `/workspace/relations/paths` route the HTTP Agent surface calls; no traversal or
+ * composition logic exists in this file or anywhere else in `src/mcp/`.
  *
  * Every tool here forwards to the same HTTP route the `/v3/tools/call` Agent surface
  * uses, so the two surfaces cannot drift in behaviour — only in naming, which
@@ -331,6 +338,45 @@ export const MCP_TOOLS: McpToolDef[] = [
       required: ["workspace_id", "symbol"],
     },
     endpoint: "/workspace/code/callees",
+  },
+  {
+    name: "workspace_find_cross_repository_paths",
+    description:
+      "Chain a Workspace's VERIFIED cross-repository relations into evidence-backed paths, under an explicit composition rule for every ordered pair of relation types. Answers \"how does A reach C, and through what\". Each path carries one of three semantics, and the difference matters: static_dependency (every hop is a build-time or source-level reference, so A's static closure reaches the far end — at REPOSITORY granularity, it does not say which symbol), request_flow (a SINGLE verified http_call edge: that call site issues this request when it executes), or graph_connectivity (the edges connect and nothing stronger is claimed — for example a package dependency followed by an HTTP call, which crosses from build time to runtime and composes into neither). Multi-hop request_flow is NOT IMPLEMENTED: chaining two HTTP calls would need the first route's handler to reach the second call site, an intra-repository control-flow fact no relation records, so two HTTP hops return graph_connectivity. This tool does NOT perform change-impact analysis, blast-radius scoring, runtime tracing or data-flow analysis, and it never proves that any code executed. Every path returns each hop's relation, file, line and quotable snippet, plus which rule licensed each join and whether the two edges met at repository, file or symbol level. READ `coverage`: the relation graph is high-precision and deliberately incomplete (HTTP route recall measured at 0.338), so found=false means only that no verified path exists in the currently indexed static relation graph — it is NOT evidence that no dependency exists.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        from_repository_id: {
+          type: "string",
+          description: "Start repository (repo-...). Must belong to the Workspace.",
+        },
+        to_repository_id: {
+          type: "string",
+          description: "End repository (repo-...). Omit to list everything reachable from the start within max_hops.",
+        },
+        relation_types: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["package_dependency", "import_dependency", "http_call"],
+          },
+          description: "Optional: only let these relation types take part in a path.",
+        },
+        semantics: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["graph_connectivity", "static_dependency", "request_flow"],
+          },
+          description: "Optional: keep only paths with these semantics, e.g. [\"static_dependency\"].",
+        },
+        max_hops: { type: "integer", minimum: 1, maximum: 5, description: "Max hops (default: 3, server maximum: 5)" },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max paths returned (default: 25)" },
+      },
+      required: ["workspace_id", "from_repository_id"],
+    },
+    endpoint: "/workspace/relations/paths",
   },
   {
     name: "workspace_find_cross_repository_relations",

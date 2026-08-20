@@ -47,6 +47,8 @@ const WORKSPACE_PATHS = [
   "/workspace/relations/rebuild",
   "/workspace/relations/search",
   "/workspace/relations/graph",
+  "/workspace/relations/paths",
+  "/workspace/relations/paths/bounds",
 ];
 
 describe("openapi.yaml documents the cross-repository surface", () => {
@@ -56,7 +58,7 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(doc.paths["/code-graph/search"]).toBeDefined();
   });
 
-  it("documents all 22 workspace endpoints as POST", () => {
+  it("documents all 24 workspace endpoints as POST", () => {
     for (const path of WORKSPACE_PATHS) {
       expect(doc.paths[path], `missing ${path}`).toBeDefined();
       expect(doc.paths[path].post, `${path} should be POST`).toBeDefined();
@@ -206,6 +208,53 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     ]) {
       expect(spec.toLowerCase(), claim).not.toContain(claim.toLowerCase());
     }
+  });
+
+  it("documents path composition without ever promising impact analysis", () => {
+    const op = doc.paths["/workspace/relations/paths"].post as {
+      summary: string;
+      description: string;
+    };
+    const text = `${op.summary}\n${op.description}`;
+
+    // The three semantics, and the fact that the weakest one is a real answer.
+    expect(text).toContain("static_dependency");
+    expect(text).toContain("request_flow");
+    expect(text).toContain("graph_connectivity");
+
+    // The refusals, which matter more than the capabilities.
+    expect(text).toContain("NOT IMPLEMENTED");
+    expect(text).toMatch(/no change-impact analysis/i);
+    expect(text).toMatch(/no blast-radius/i);
+    expect(text).toMatch(/never proves that any code ran/i);
+
+    // "no path" must never be presented as "no dependency".
+    expect(text).toMatch(/incomplete/i);
+    expect(text).toContain("0.338");
+    expect(text.replace(/\s+/g, " ")).toMatch(/NOT evidence that no dependency exists/i);
+  });
+
+  it("pins the path semantic enum and keeps traversal knobs internal", () => {
+    expect(doc.components.schemas.WorkspacePathSemantic.enum).toEqual([
+      "graph_connectivity",
+      "static_dependency",
+      "request_flow",
+    ]);
+    const props = doc.components.schemas.WorkspaceRelationPathRequest.properties;
+    for (const field of ["min_confidence", "max_expansions", "timeout_ms"]) {
+      expect(props[field].description, field).toMatch(/INTERNAL/);
+    }
+    expect(props.debug.description).toMatch(/OPERATOR ONLY/);
+    // The hop bound is a server maximum, not a suggestion a caller can exceed.
+    expect(props.max_hops.maximum).toBe(5);
+    expect(props.max_paths.maximum).toBe(200);
+  });
+
+  it("stops pointing at the relation graph for multi-hop questions", () => {
+    const graph = doc.paths["/workspace/relations/graph"].post as { description: string };
+    // Phase 2B said no rule existed. It does now, and the spec must send a reader to it
+    // rather than leaving a stale "not defined" behind.
+    expect(graph.description).toContain("/workspace/relations/paths");
   });
 
   it("states the repository-local boundary on every code endpoint", () => {
