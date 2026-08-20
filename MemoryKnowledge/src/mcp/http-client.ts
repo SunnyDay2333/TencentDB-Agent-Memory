@@ -14,6 +14,15 @@ export interface HttpClientOptions {
   baseUrl: string;
   /** Optional bearer token for auth. */
   token?: string;
+  /**
+   * Tenant this stdio server speaks for, sent as `x-tdai-service-id`.
+   *
+   * Every `/v3/workspace/*` route requires it and answers 400 without it, so the
+   * Workspace tools were unusable over stdio until this existed. It is server config,
+   * never a tool argument: an agent that could choose its own tenant per call would be
+   * choosing which tenant's data to read.
+   */
+  serviceId?: string;
 }
 
 export interface ApiResponse {
@@ -36,6 +45,7 @@ export async function callApi(
   const url = `${opts.baseUrl.replace(/\/$/, "")}/v3${endpoint}`;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
+  if (opts.serviceId) headers["x-tdai-service-id"] = opts.serviceId;
 
   log.debug(`POST ${url}`);
 

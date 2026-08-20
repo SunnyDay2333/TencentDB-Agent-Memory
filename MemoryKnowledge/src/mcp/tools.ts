@@ -8,7 +8,21 @@
  * Code-Graph (8):         code_search, code_explore, code_callers, code_callees,
  *                          code_impact, code_node, code_status, code_files
  * Wiki (4):               wiki_search, wiki_read, wiki_list, wiki_graph
- * Workspace (2):          workspace_list_repositories, workspace_wiki_search
+ * Workspace (6):          workspace_list_repositories, workspace_wiki_search,
+ *                          workspace_code_search, workspace_code_callers,
+ *                          workspace_code_callees, workspace_find_cross_repository_relations
+ *
+ * The `workspace_` prefix is load-bearing, not decoration. `code_callers` answers
+ * "who calls this, inside ONE code graph" and its evidence is `scope: "repository"`;
+ * `workspace_code_callers` asks every repository in a Workspace and returns each
+ * repository's own answer, still `scope: "repository"`, never joined across repositories.
+ * Only `workspace_find_cross_repository_relations` returns edges that cross a repository
+ * boundary, and those carry `scope: "workspace"`. Two tools with one name would make
+ * that distinction invisible at exactly the moment an agent needs it.
+ *
+ * Every tool here forwards to the same HTTP route the `/v3/tools/call` Agent surface
+ * uses, so the two surfaces cannot drift in behaviour — only in naming, which
+ * `tools.test.ts` pins.
  */
 
 export interface McpToolDef {
@@ -257,5 +271,87 @@ export const MCP_TOOLS: McpToolDef[] = [
       required: ["workspace_id", "query"],
     },
     endpoint: "/workspace/wiki/search",
+  },
+  {
+    name: "workspace_code_search",
+    description:
+      "Search CODE across every repository in a Workspace in one call. The server picks the repositories worth opening, searches only their code graphs, and reranks all candidates together so results from different repositories are comparable. Prefer this over looping code_search per code graph. Each item carries repository_id/repository_name, the file and the line range. Evidence is `scope: \"repository\"` — a result is a symbol inside one repository, not a link between two.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        query: { type: "string", description: "Symbol name, natural-language question, or keywords" },
+        repository_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional: restrict the search to these repositories (each must belong to the Workspace). Omit to let the server route the query itself.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max evidence items returned (default: 20)" },
+      },
+      required: ["workspace_id", "query"],
+    },
+    endpoint: "/workspace/code/search",
+  },
+  {
+    name: "workspace_code_callers",
+    description:
+      "Find what calls a symbol, across a Workspace. Each repository is resolved INDEPENDENTLY and the answers are concatenated: a caller found in repository A and a callee found in repository B do NOT form a call chain. Every item is `scope: \"repository\"`. For links that really cross a repository boundary use workspace_find_cross_repository_relations.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        symbol: { type: "string", description: "The symbol whose callers you want" },
+        repository_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional: restrict to these repositories of the Workspace.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max evidence items returned (default: 20)" },
+      },
+      required: ["workspace_id", "symbol"],
+    },
+    endpoint: "/workspace/code/callers",
+  },
+  {
+    name: "workspace_code_callees",
+    description:
+      "Find what a symbol calls, across a Workspace. Like workspace_code_callers, each repository is resolved independently and the results are not a cross-repository call chain. Every item is `scope: \"repository\"`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        symbol: { type: "string", description: "The symbol whose callees you want" },
+        repository_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional: restrict to these repositories of the Workspace.",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Max evidence items returned (default: 20)" },
+      },
+      required: ["workspace_id", "symbol"],
+    },
+    endpoint: "/workspace/code/callees",
+  },
+  {
+    name: "workspace_find_cross_repository_relations",
+    description:
+      "Return the cross-repository dependencies of a Workspace that have been VERIFIED against real source. Three kinds exist: package_dependency (A's package.json declares a dependency on the package B publishes), import_dependency (a source file in A imports or requires that package, with B's exported symbol attached when exactly one matches), and http_call (a client call in A reaches an HTTP route B serves, and the call site independently names B). Every relation carries both endpoints' repository, file, line and a quotable source snippet, and `metadata.scope` is always \"workspace\". What this tool does NOT do: multi-hop chains, impact analysis, or inferring a relation from a shared symbol name or a shared route path — when the evidence is short it returns nothing rather than a guess. Relations are built server-side by an explicit rebuild, so an empty result means either no rebuild yet or no verifiable cross-repository dependency.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        query: { type: "string", description: "Optional: filter by repository name / symbol / file / evidence text (every word must match)" },
+        repository_id: { type: "string", description: "Optional: only relations touching this repository, as either endpoint" },
+        symbol: { type: "string", description: "Optional: exact match on either endpoint's symbol, e.g. \"verifyToken\"" },
+        relation_type: {
+          type: "string",
+          enum: ["package_dependency", "import_dependency", "http_call"],
+          description: "Optional: only one kind of relation",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Max relations returned (default: 50)" },
+      },
+      required: ["workspace_id"],
+    },
+    endpoint: "/workspace/relations/search",
   },
 ];
