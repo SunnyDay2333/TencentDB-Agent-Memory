@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-08-20T16:08:57.743Z",
-  "commit": "100c9a99f95c3e6458ba7019a199a1a97b4bebac",
+  "timestamp": "2026-08-20T16:17:31.654Z",
+  "commit": "2f46a4663a2b94a9f387ae4bfdd2ba87fccc5cb2",
   "phase": "2C",
   "workspace_id": "ws-h61u4o2u",
   "knowledge_base_url": "http://127.0.0.1:8424/v3",
@@ -105,8 +105,8 @@
   "traversal": {
     "mean_expanded_edges": 12.137323943661972,
     "max_expanded_edges": 101,
-    "mean_latency_ms": 0.04225352112676056,
-    "max_latency_ms": 1,
+    "mean_latency_ms": 0.056338028169014086,
+    "max_latency_ms": 2,
     "max_hops": 3
   },
   "hop_bound": {
@@ -715,9 +715,9 @@
       "checks_passed": 18,
       "checks_total": 18,
       "rebuild_latencies_ms": [
-        95,
-        32,
-        26
+        36,
+        20,
+        39
       ]
     },
     "phase_2a_live": {
