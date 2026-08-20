@@ -25,16 +25,17 @@
  *
  * A default import (`import sdk from "…"`) or a namespace import (`import * as sdk`)
  * names no export, so it always produces a repository-level edge. That is the accurate
- * answer, not a limitation to be worked around.
+ * answer, not a limitation to be worked around. A CommonJS `var sdk = require("…")` is
+ * the same shape and is read the same way — see `module-reference.ts` for why both
+ * spellings had to be supported before this resolver found anything on real code.
  */
 
-import type { CodeGraphNode } from "../../engines/code/index.js";
 import type { CodeGraphHandle, CrossRepositoryRelationResolver, RelationDiscoveryContext } from "../context.js";
-import { parseImportStatement } from "../import-statement.js";
 import type { PackageIndex, ProvidedPackage } from "../indexes/package-index.js";
 import { packageNameFromSpecifier, providersOf } from "../indexes/package-index.js";
 import type { ExportedSymbol, WorkspaceSymbolIndex } from "../indexes/symbol-index.js";
 import { exportedSymbols, isTestFile, uniqueExportedSymbol } from "../indexes/symbol-index.js";
+import { moduleReferences, type ModuleReference } from "../module-reference.js";
 import { candidateRelationId, relationId } from "../relation-id.js";
 import {
   computeConfidence,
@@ -47,9 +48,6 @@ import {
 } from "../types.js";
 
 export const IMPORT_RESOLVER_NAME = "import-resolver";
-
-/** Ceiling on import nodes read per graph. */
-const MAX_IMPORTS_PER_GRAPH = 50_000;
 
 /**
  * Signal weights.
@@ -75,8 +73,8 @@ const REQUIRED_SIGNALS = ["import_statement", "package_provided_in_workspace"] a
 /** Truncate a statement for evidence: enough to read, not enough to be a payload. */
 const SNIPPET_MAX = 240;
 
-function snippetOf(node: CodeGraphNode): string {
-  const raw = (node.signature ?? node.name).replace(/\s+/g, " ").trim();
+function snippetOf(reference: ModuleReference): string {
+  const raw = reference.statement.replace(/\s+/g, " ").trim();
   return raw.length > SNIPPET_MAX ? `${raw.slice(0, SNIPPET_MAX)}…` : raw;
 }
 
@@ -103,9 +101,8 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
       );
 
       for (const handle of repo.graphs) {
-        const imports = handle.nodesOfKind("import").slice(0, MAX_IMPORTS_PER_GRAPH);
-        for (const node of imports) {
-          candidates.push(...this.candidatesForImport(context, handle, node, declared));
+        for (const reference of moduleReferences(handle)) {
+          candidates.push(...this.candidatesForImport(context, handle, reference, declared));
         }
       }
     }
@@ -116,10 +113,10 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
   private candidatesForImport(
     context: RelationDiscoveryContext,
     handle: CodeGraphHandle,
-    node: CodeGraphNode,
+    reference: ModuleReference,
     declaredPackages: Set<string>,
   ): RelationCandidate[] {
-    const packageName = packageNameFromSpecifier(node.name);
+    const packageName = packageNameFromSpecifier(reference.specifier);
     // Relative and builtin specifiers are internal to the repository by construction.
     if (!packageName) return [];
 
@@ -130,9 +127,9 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
     const source: RelationEndpoint = {
       repositoryId: handle.repositoryId,
       codeGraphId: handle.codeGraphId,
-      file: node.filePath,
-      ...(node.startLine !== undefined ? { line: node.startLine } : {}),
-      ...(node.endLine !== undefined ? { endLine: node.endLine } : {}),
+      file: reference.file,
+      ...(reference.line !== undefined ? { line: reference.line } : {}),
+      ...(reference.endLine !== undefined ? { endLine: reference.endLine } : {}),
     };
 
     const base = {
@@ -167,14 +164,13 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
     }
 
     const provider = providers[0];
-    const importEvidence = this.importEvidence(handle, node, packageName);
+    const importEvidence = this.importEvidence(handle, reference, packageName);
     const manifestBacked = declaredPackages.has(packageName);
 
-    const parsed = parseImportStatement(node.signature);
     const out: RelationCandidate[] = [];
 
     // ── Symbol-level: one candidate per binding that resolves uniquely ──
-    for (const binding of parsed.named) {
+    for (const binding of reference.named) {
       const symbol = uniqueExportedSymbol(this.symbolIndex, provider.repositoryId, binding.imported);
       if (!symbol) continue;
 
@@ -225,7 +221,7 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
 
       // Why no symbol is attached, recorded on the evidence rather than dropped. An
       // answer that is vaguer than the one next to it should say why it is vaguer.
-      const unresolvedForm = describeUnresolved(parsed, (name) =>
+      const unresolvedForm = describeUnresolved(reference, (name) =>
         exportedSymbols(this.symbolIndex, provider.repositoryId, name).length,
       );
       const evidence = [...importEvidence, this.manifestEvidence(provider)];
@@ -292,7 +288,7 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
 
   private importEvidence(
     handle: CodeGraphHandle,
-    node: CodeGraphNode,
+    reference: ModuleReference,
     packageName: string,
   ): RelationEvidence[] {
     return [
@@ -300,15 +296,20 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
         kind: "import_statement",
         repositoryId: handle.repositoryId,
         codeGraphId: handle.codeGraphId,
-        file: node.filePath,
-        ...(node.startLine !== undefined ? { line: node.startLine } : {}),
-        ...(node.endLine !== undefined ? { endLine: node.endLine } : {}),
-        snippet: snippetOf(node),
+        file: reference.file,
+        ...(reference.line !== undefined ? { line: reference.line } : {}),
+        ...(reference.endLine !== undefined ? { endLine: reference.endLine } : {}),
+        snippet: snippetOf(reference),
         metadata: {
-          specifier: node.name,
+          specifier: reference.specifier,
           package_name: packageName,
-          ...(node.language !== undefined ? { language: node.language } : {}),
-          in_test_file: isTestFile(node.filePath),
+          // Which spelling was read, and whether the snippet is the file's own text.
+          // A reader checking a `commonjs_require` snippet against the source will find
+          // the `var` / `const` keyword in front of it; saying so beats surprising them.
+          reference_form: reference.form,
+          statement_verbatim: reference.statementVerbatim,
+          ...(reference.language !== undefined ? { language: reference.language } : {}),
+          in_test_file: isTestFile(reference.file),
         },
       },
     ];
@@ -394,18 +395,19 @@ export class ImportRelationResolver implements CrossRepositoryRelationResolver {
  * relation is already established at repository level by the time this is called.
  */
 function describeUnresolved(
-  parsed: ReturnType<typeof parseImportStatement>,
+  reference: ModuleReference,
   exportCount: (name: string) => number,
 ): string {
-  if (parsed.sideEffectOnly) return "side_effect_import_names_no_symbol";
-  if (parsed.named.length === 0) {
-    if (parsed.hasNamespace) return "namespace_import_names_no_symbol";
-    if (parsed.hasDefault) return "default_import_names_no_symbol";
+  if (reference.sideEffectOnly) return "side_effect_import_names_no_symbol";
+  if (reference.named.length === 0) {
+    if (reference.form === "commonjs_require") return "commonjs_require_names_no_symbol";
+    if (reference.hasNamespace) return "namespace_import_names_no_symbol";
+    if (reference.hasDefault) return "default_import_names_no_symbol";
     return "no_named_bindings_parsed";
   }
-  const ambiguous = parsed.named.filter((b) => exportCount(b.imported) > 1).map((b) => b.imported);
+  const ambiguous = reference.named.filter((b) => exportCount(b.imported) > 1).map((b) => b.imported);
   if (ambiguous.length > 0) {
     return `ambiguous_in_target: ${ambiguous.join(", ")}`;
   }
-  return `not_exported_by_target: ${parsed.named.map((b) => b.imported).join(", ")}`;
+  return `not_exported_by_target: ${reference.named.map((b) => b.imported).join(", ")}`;
 }

@@ -42,6 +42,7 @@ import type { PackageIndex } from "../indexes/package-index.js";
 import { packageNameFromSpecifier, providersOf } from "../indexes/package-index.js";
 import type { RouteEndpoint, RouteIndex } from "../indexes/route-index.js";
 import { routesMatching } from "../indexes/route-index.js";
+import { moduleReferences } from "../module-reference.js";
 import { candidateRelationId, relationId } from "../relation-id.js";
 import {
   buildRepositoryIdentity,
@@ -160,8 +161,8 @@ export class HttpRelationResolver implements CrossRepositoryRelationResolver {
     for (const repo of context.repositories) {
       if (repo.repository.repository_id !== callerRepositoryId) continue;
       for (const handle of repo.graphs) {
-        for (const node of handle.nodesOfKind("import")) {
-          const packageName = packageNameFromSpecifier(node.name);
+        for (const reference of moduleReferences(handle)) {
+          const packageName = packageNameFromSpecifier(reference.specifier);
           if (!packageName) continue;
           for (const provider of providersOf(this.packageIndex, packageName, callerRepositoryId)) {
             out.add(provider.repositoryId);
