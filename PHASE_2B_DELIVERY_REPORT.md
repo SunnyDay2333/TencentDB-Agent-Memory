@@ -493,3 +493,26 @@ refreshable and workspace-scoped. What is missing is semantics, not storage.
 syntax-checked but have not been executed against a running Memory Hub in this session —
 that needs a deployed instance and credentials. Everything else above was measured, not
 projected.
+
+---
+
+## 19. Superseded by Phase 2B.5
+
+That live run has since happened. See **`PHASE_2B5_LIVE_VALIDATION_REPORT.md`** for the
+results and for the four defects it exposed, none of which were visible from the authored
+fixture:
+
+- `import_dependency` produced **zero** relations on twelve real repositories, because
+  they are CommonJS and the resolver only read ESM `import` nodes;
+- route paths ignored router mounts, so `/api/users/:id` was indexed as `/users/:id` —
+  and worse, a handler on an unmounted router was published at a path the service does not
+  serve, which is a false-positive risk rather than a recall gap;
+- relations to a Repository removed from a Workspace stayed `verified` and queryable;
+- the MCP stdio surface could not reach any Workspace tool at all (no tenant header), and
+  its entry point never started on a path containing a space or a non-ASCII character.
+
+The numbers in §11 above (Precision / Recall / F1 = 1.000) remain correct for the
+**authored** fixture and should not be read as live results. The live external figures —
+`package_dependency` P = R = F1 = 1.000 over 26 edges derived from GitHub manifests, 31
+import relations each re-read from the real source, and 0 `http_call` relations in a
+dataset that contains none — are in the Phase 2B.5 report.

@@ -405,10 +405,28 @@ Agent 工具：`find_cross_repository_relations`（只读；重建是控制面�
 每条证据 `source_type = "cross_repository_relation"`、`metadata.scope = "workspace"`——
 与代码证据的 `scope = "repository"` 形成对照，Agent 一眼就能分辨哪些结果可以跨仓组合。
 
-**验收结果**（12 个仓库真实建图 + 声明式 ground truth，见 `src/relations/relation-acceptance.e2e.test.ts`）：
-Precision = 1.000、Recall = 1.000、F1 = 1.000，**假边 0 条**；6 个 negative case 全部保持无边；
-重复 rebuild 幂等。性能在 5 / 10 / 20 仓库上单仓成本不升反降（1.60 → 1.10 → 0.85 ms），
-说明走的是索引查表而非 O(N² × nodes)。
+**验收结果**分三层，互不混算：
+
+| 层次 | 数据来源 | 结果 |
+| --- | --- | --- |
+| Authored GT | 12 个自写仓库真实建图（`src/relations/relation-acceptance.e2e.test.ts`） | P = R = F1 = 1.000，假边 0，6 个 negative case 全过 |
+| **Live external GT** | Express 生态 12 个真实仓库，ground truth 从 GitHub 按索引 commit 拉取 `package.json` 算出 | `package_dependency` TP=26 FP=0 FN=0，**P = R = F1 = 1.000** |
+| Manual real-world | 31 条 `import_dependency` 逐条把 file:line:snippet 回 GitHub 原文校验 | 31/31 命中，假阳 0；共 114 条 evidence 全部可回读 |
+
+Live 环境同时验证：连续 3 次 rebuild 幂等（57 条 id 完全一致、stale 0、重复 0）、
+Workspace 隔离（同一组仓库在两个 Workspace 里 id 无交集、跨租户读写均 404）、
+成员变更（unbind 后相关边消失、rebind 后 id 原样长回）、
+部分失败（删掉一个索引后 partial=true 且既有关系一条不少）、
+Agent 工具（`/v3/tools/call` 五种过滤全部 `scope=workspace`）。
+19/19 lifecycle 检查通过，详见 `PHASE_2B5_LIVE_VALIDATION_REPORT.md`。
+
+**路由侧的真实数据**（4 个真实 Express 应用）：真实提供 65 个 endpoint，engine 只看得见 50 个，
+本层收录 22 个且**全部是真实服务路径**（precision 1.000 / recall 0.338）。差额已量化：
+15 个 engine 侧不可见（`router.route().get()`、函数内建 app、`if` 块内的 handler），
+28 个挂载方式静态不可解（循环挂载、链式匿名 Router）。
+
+性能：live Hub 上 5 / 10 / 12 仓库单仓成本 2.60 → 1.70 → 1.42 ms（不升反降）；
+authored benchmark 在 5 / 10 / 20 仓库上同样结论——走的是索引查表而非 O(N² × nodes)。
 
 ### 代码检索服务端配置
 
