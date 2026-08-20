@@ -77,3 +77,59 @@ The evaluation covers four query types with declared repository ground truth: ex
 symbol, natural-language, domain, and deliberately ambiguous. It reports Recall@1/@3,
 evidence hit rate, selectivity, routing-fallback rate and per-stage latency, and writes
 them as JSON. The last recorded run is checked in as `phase2a-live-code-eval.json`.
+
+## 4. Phase 2B — cross-repository relations
+
+Two levels again, and this time the in-repo one carries the precision/recall numbers.
+
+### In-repo, no deployment needed
+
+```bash
+cd MemoryKnowledge && npx vitest run src/relations/
+```
+
+Twelve repositories written to disk and indexed by the production CodeGraph engine, with
+a **declared ground-truth edge list** (`src/relations/__fixtures__/multi-repo-system.ts`)
+and six **negative cases** — pairs built to look related and not be:
+
+- `legacy-parser` and `report-parser` both export `parse`, `tokenize` and `Options`;
+- `analytics-service` serves `GET /users/:id` exactly like `auth-service`;
+- `standalone-cli` calls `GET /users/:id` through a `BASE_URL` that names no service;
+- `mirror-service` mentions `@acme/common-sdk` in a comment and depends on nothing.
+
+The suite prints edge-level Precision / Recall / F1 overall and per relation type, and
+fails on ANY false positive. `relation-performance.e2e.test.ts` additionally measures
+5 / 10 / 20 repositories and asserts per-repository cost does not grow with N — the
+guard against an O(N² × nodes) implementation that looks fine at N = 3.
+
+### Against a running Memory Hub
+
+The live set is the **Express ecosystem**: twelve real repositories that genuinely depend
+on each other (`express` → `serve-static` → `send` → `etag`/`fresh`/`range-parser`, and
+so on). Phase 2A's ten unrelated libraries are the wrong dataset here — with no real
+dependency between any two, precision is trivially 1.0 and recall is undefined.
+
+```bash
+TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
+  OUT=/tmp/p2b-live.json node scripts/acceptance/phase2b-live-setup.mjs
+
+# wait for every code graph to reach status=ready
+
+TDAI_SERVICE_ID=<instance-id> SETUP=/tmp/p2b-live.json OUT=/tmp/p2b-eval.json \
+  node scripts/acceptance/phase2b-live-eval.mjs
+```
+
+The evaluation rebuilds the workspace's relations through the production API and checks:
+
+- **recall** against the npm dependency graph declared in `phase2b-dataset.mjs` — written
+  down from the registry, not read back off what the tool produced;
+- **evidence integrity** — every relation names a file, a line and a verbatim snippet on
+  both sides, both endpoints are different repositories in this workspace, and
+  `confidence` equals the sum of its own listed signals;
+- **idempotency** — a second rebuild yields identical relation ids and marks nothing stale;
+- **the Agent path** — `tools/call → find_cross_repository_relations` returns the same
+  relations with `metadata.scope: "workspace"`.
+
+Precision against the declared list is reported but not asserted: the list is deliberately
+conservative, so an edge outside it is usually a real dependency nobody bothered to
+enumerate. Every such edge is printed with its evidence for review.
