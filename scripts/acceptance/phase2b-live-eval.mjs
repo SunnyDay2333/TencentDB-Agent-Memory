@@ -1,42 +1,53 @@
 /**
- * Phase 2B live evaluation — rebuild a real Workspace's relation graph and check it.
+ * Phase 2B live evaluation — rebuild a real Workspace's relation graph and check it
+ * against evidence that does not come from the tool.
  *
- * Four things are measured, in decreasing order of how much they prove:
+ * What is measured, in decreasing order of how much it proves:
  *
- *   1. Recall against EXTERNAL ground truth (the npm dependency graph, declared in
- *      phase2b-dataset.mjs). This is the honest number: the expected edges were written
- *      down from the registry, not read back off what the tool produced.
- *   2. Evidence integrity — every relation must name a file, a line and a verbatim
- *      snippet on both sides, and its two endpoints must be different repositories in
- *      this workspace. A relation that cannot be re-read is not evidence.
- *   3. Idempotency — a second rebuild must produce the same relation ids and mark
- *      nothing stale.
- *   4. The Agent path — `tools/call → find_cross_repository_relations` must return the
- *      same relations with `scope: "workspace"`.
+ *   1. Package precision / recall / F1 against EXTERNAL ground truth — the dependency
+ *      edges derived from the twelve `package.json` files as GitHub serves them at the
+ *      indexed commit (`phase2b-package-ground-truth.mjs`). Nothing in that list was
+ *      read back off what this tool produced.
+ *   2. Provenance, verified from OUTSIDE the Hub. Every relation names a file, a line
+ *      and a snippet; this script fetches that file from GitHub at the indexed commit
+ *      and checks the line really says what the evidence claims. A relation whose
+ *      evidence cannot be re-read is not evidence.
+ *   3. Import and HTTP relations, dumped in full with their evidence, each auto-checked
+ *      against the real file and left in the report for a person to read.
+ *   4. Idempotency over three consecutive rebuilds — same ids, same count, nothing
+ *      wrongly marked stale.
+ *   5. The negative cases: no relation may rest on a shared symbol name, a shared route
+ *      path, or a package named only in prose.
+ *   6. The Agent path — `tools/list` advertises the relation tool, and `tools/call`
+ *      returns the same relations with `scope: "workspace"`, under every filter.
  *
- * Precision against ground truth is reported but deliberately NOT asserted for
- * package_dependency: the declared list is conservative rather than exhaustive, so a
- * discovered edge outside it is usually a real dependency we did not bother to list.
- * Every such edge is printed in full, with its evidence, for review.
+ * Everything goes through the production Knowledge Service API. Nothing reads a
+ * database, imports a resolver, or mocks a graph.
+ *
+ * Usage:
+ *   TDAI_SERVICE_ID=<instance> SETUP=/tmp/p2b-live.json GT=/tmp/p2b-package-gt.json \
+ *     OUT=/tmp/p2b-eval.json node scripts/acceptance/phase2b-live-eval.mjs
  */
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync, existsSync } from "node:fs";
 
 const KS = (process.env.KNOWLEDGE_BASE_URL || "http://127.0.0.1:8424/v3").replace(/\/$/, "");
 const serviceId = process.env.TDAI_SERVICE_ID;
 const outputPath = process.env.OUT || "/tmp/p2b-eval.json";
-const prefix = process.env.PREFIX || "P2B Live";
 const setupPath = process.env.SETUP || "/tmp/p2b-live.json";
+const groundTruthPath = process.env.GT || "/tmp/p2b-package-gt.json";
 if (!serviceId) throw new Error("TDAI_SERVICE_ID is required");
 
 const setup = JSON.parse(readFileSync(setupPath, "utf-8"));
 const WS = process.env.WS || setup.workspace_id;
 if (!WS) throw new Error("WS is required (or a setup file with workspace_id)");
 
-// Ground truth comes from the dataset module, with the copy the setup wrote as a
-// fallback so an evaluation can run against a workspace built by another checkout.
-const { EXPECTED_PACKAGE_EDGES } = await import("./phase2b-dataset.mjs").catch(() => ({
-  EXPECTED_PACKAGE_EDGES: setup.expected_package_edges ?? [],
-}));
+if (!existsSync(groundTruthPath)) {
+  throw new Error(
+    `${groundTruthPath} not found — run phase2b-package-ground-truth.mjs first so recall ` +
+      `is measured against manifests fetched from GitHub, not against the tool's own output`,
+  );
+}
+const groundTruth = JSON.parse(readFileSync(groundTruthPath, "utf-8"));
 
 async function post(path, body) {
   const res = await fetch(`${KS}${path}`, {
@@ -49,10 +60,63 @@ async function post(path, body) {
   return env.data;
 }
 
-const short = (n) => n.replace(`${prefix} · `, "");
-const keyByRepositoryId = new Map(setup.repos.map((r) => [r.repository_id, r.key]));
-const nameOf = (repositoryId) => keyByRepositoryId.get(repositoryId) ?? repositoryId;
-const edgeKey = (s, t, type) => `${s}>${t}:${type}`;
+const repoByRepositoryId = new Map(setup.repos.map((r) => [r.repository_id, r]));
+const nameOf = (repositoryId) => repoByRepositoryId.get(repositoryId)?.key ?? repositoryId;
+const edgeKey = (s, t) => `${s}>${t}`;
+
+// ── Reading the real file, from GitHub, at the commit that was indexed ────────
+const fileCache = new Map();
+function githubSlug(url) {
+  const match = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+async function sourceLines(repositoryId, file) {
+  const repo = repoByRepositoryId.get(repositoryId);
+  if (!repo) return null;
+  const slug = githubSlug(repo.url);
+  if (!slug) return null;
+  const key = `${slug}@${repo.commit ?? repo.branch}/${file}`;
+  if (fileCache.has(key)) return fileCache.get(key);
+  const url = `https://raw.githubusercontent.com/${slug}/${repo.commit ?? repo.branch}/${file}`;
+  let lines = null;
+  try {
+    const res = await fetch(url);
+    if (res.ok) lines = (await res.text()).split("\n");
+  } catch {
+    lines = null;
+  }
+  fileCache.set(key, lines);
+  return lines;
+}
+const squash = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * Does the evidence really say what it claims?
+ *
+ * The snippet must be findable on the line it points at. Containment goes both ways on
+ * purpose: an ESM import snippet is the whole statement, while a CommonJS one is the
+ * engine's `binding = require('x')` without the `var` keyword in front of it.
+ */
+async function checkEvidence(evidence) {
+  if (!evidence.file || !evidence.snippet) return { ok: false, reason: "no file or snippet" };
+  const lines = await sourceLines(evidence.repositoryId, evidence.file);
+  if (lines === null) return { ok: null, reason: "source not fetchable" };
+  const snippet = squash(evidence.snippet);
+  if (!snippet) return { ok: false, reason: "empty snippet" };
+
+  if (evidence.line !== undefined && evidence.line !== null) {
+    const line = squash(lines[evidence.line - 1]);
+    if (line && (line.includes(snippet) || snippet.includes(line))) return { ok: true };
+    // A route label (`GET /users/:id`) is the engine's name for the handler, not the
+    // text of the line, so fall back to the whole file for those.
+  }
+  const whole = squash(lines.join(" "));
+  if (whole.includes(snippet)) return { ok: true, reason: "found in file, not on the stated line" };
+  return { ok: false, reason: `not found at ${evidence.file}:${evidence.line}` };
+}
+
+const report = { workspace_id: WS, knowledge_base_url: KS, generated_from: setupPath };
+let failures = [];
 
 // ── 1. Rebuild ───────────────────────────────────────────────────────────────
 console.log(`rebuilding relations for ${WS} …`);
@@ -66,7 +130,9 @@ console.log(
 );
 console.log(
   `manifests=${stats.manifest_count} exportedSymbols=${stats.exported_symbol_count} ` +
-    `routes=${stats.route_count} clientCalls=${stats.http_client_call_count} filesScanned=${stats.scanned_file_count}`,
+    `routes=${stats.route_count} mounts=${stats.route_mount_count}/${stats.route_mount_resolved_count} ` +
+    `prefixed=${stats.route_prefixed_count} clientCalls=${stats.http_client_call_count} ` +
+    `filesScanned=${stats.scanned_file_count}`,
 );
 console.log(
   `candidates=${stats.candidate_count} verified=${stats.verified_count} rejected=${stats.rejected_count} ` +
@@ -78,58 +144,64 @@ console.log(
 );
 if (rebuild.failures.length) {
   console.log("\nfailures (relations of these repositories are left untouched):");
-  for (const f of rebuild.failures) {
-    console.log(`  ${short(f.repository_name)}: ${f.reason}${f.status ? ` (${f.status})` : ""} ${f.message ?? ""}`);
-  }
+  for (const f of rebuild.failures) console.log(`  ${f.repository_name}: ${f.reason} ${f.message ?? ""}`);
 }
-
 console.log("\nby type:");
 for (const [type, s] of Object.entries(stats.by_type)) {
-  const reasons = Object.entries(s.rejectionsByReason ?? {})
-    .map(([r, n]) => `${r}=${n}`)
-    .join(" ");
+  const reasons = Object.entries(s.rejectionsByReason ?? {}).map(([r, n]) => `${r}=${n}`).join(" ");
   console.log(`  ${type.padEnd(20)} candidates=${s.candidates} verified=${s.verified} rejected=${s.rejected} ${reasons}`);
 }
+report.rebuild_stats = stats;
+report.failures = rebuild.failures;
 
-// ── 2. Recall against external ground truth ──────────────────────────────────
 const discovered = rebuild.relations.map((r) => ({
   source: nameOf(r.source.repositoryId),
   target: nameOf(r.target.repositoryId),
   type: r.type,
-  confidence: r.confidence,
-  resolver: r.resolver,
   relation: r,
 }));
 
-const discoveredPackageEdges = new Set(
-  discovered.filter((d) => d.type === "package_dependency").map((d) => edgeKey(d.source, d.target, d.type)),
+// ── 2. package_dependency vs external ground truth ───────────────────────────
+const expected = new Set(groundTruth.edges.map((e) => edgeKey(e.source, e.target)));
+const found = new Set(discovered.filter((d) => d.type === "package_dependency").map((d) => edgeKey(d.source, d.target)));
+const tp = [...expected].filter((k) => found.has(k));
+const fn = [...expected].filter((k) => !found.has(k)).sort();
+const fp = [...found].filter((k) => !expected.has(k)).sort();
+const precision = found.size === 0 ? (expected.size === 0 ? 1 : 0) : tp.length / found.size;
+const recall = expected.size === 0 ? 1 : tp.length / expected.size;
+const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+
+console.log("\n── package_dependency vs manifests fetched from GitHub ───────────");
+console.log(
+  `expected=${expected.size} discovered=${found.size} TP=${tp.length} FP=${fp.length} FN=${fn.length} ` +
+    `precision=${precision.toFixed(3)} recall=${recall.toFixed(3)} f1=${f1.toFixed(3)}`,
 );
-const expectedSet = new Set(EXPECTED_PACKAGE_EDGES.map(([s, t]) => edgeKey(s, t, "package_dependency")));
-const foundExpected = [...expectedSet].filter((k) => discoveredPackageEdges.has(k));
-const missingExpected = [...expectedSet].filter((k) => !discoveredPackageEdges.has(k)).sort();
-const extraDiscovered = [...discoveredPackageEdges].filter((k) => !expectedSet.has(k)).sort();
+if (fn.length) console.log(`  missing: ${fn.join(", ")}`);
+if (fp.length) console.log(`  not in ground truth: ${fp.join(", ")}`);
+report.package_metrics = {
+  ground_truth_source: groundTruthPath,
+  expected: expected.size,
+  discovered: found.size,
+  tp: tp.length,
+  fp: fp.length,
+  fn: fn.length,
+  precision,
+  recall,
+  f1,
+  missing: fn,
+  unexpected: fp,
+};
+if (fp.length > 0 || fn.length > 0) failures.push(`package metrics: ${fp.length} FP, ${fn.length} FN`);
 
-const recall = expectedSet.size === 0 ? null : foundExpected.length / expectedSet.size;
-
-console.log("\n── package_dependency vs declared npm ground truth ───────────────");
-console.log(`expected=${expectedSet.size} found=${foundExpected.length} recall=${recall === null ? "—" : recall.toFixed(3)}`);
-if (missingExpected.length) console.log(`missing: ${missingExpected.join(", ")}`);
-if (extraDiscovered.length) {
-  console.log(
-    `\nedges found but not in the declared list (${extraDiscovered.length}) — these are usually real\n` +
-      `dependencies the list did not bother to enumerate. Each is printed with its evidence below.`,
-  );
-  console.log(`  ${extraDiscovered.join("\n  ")}`);
-}
-
-// ── 3. Evidence integrity ────────────────────────────────────────────────────
+// ── 3. Provenance, checked against the real files ────────────────────────────
+console.log("\n── provenance (every evidence line re-read from GitHub) ──────────");
+const provenance = { checked: 0, ok: 0, unverifiable: 0, bad: [] };
 const repositoryIds = new Set(setup.repos.map((r) => r.repository_id));
 const integrityProblems = [];
+
 for (const { relation } of discovered) {
   const label = `${nameOf(relation.source.repositoryId)}→${nameOf(relation.target.repositoryId)} (${relation.type})`;
-  if (relation.source.repositoryId === relation.target.repositoryId) {
-    integrityProblems.push(`${label}: self-edge`);
-  }
+  if (relation.source.repositoryId === relation.target.repositoryId) integrityProblems.push(`${label}: self-edge`);
   if (!repositoryIds.has(relation.source.repositoryId) || !repositoryIds.has(relation.target.repositoryId)) {
     integrityProblems.push(`${label}: endpoint outside the workspace`);
   }
@@ -137,115 +209,264 @@ for (const { relation } of discovered) {
     integrityProblems.push(`${label}: no evidence`);
     continue;
   }
-  for (const e of relation.evidence) {
-    if (!e.file || !e.snippet) integrityProblems.push(`${label}: evidence ${e.kind} lacks file or snippet`);
-    if (![relation.source.repositoryId, relation.target.repositoryId].includes(e.repositoryId)) {
-      integrityProblems.push(`${label}: evidence attributed to a third repository`);
-    }
-  }
   const sum = (relation.signals ?? []).reduce((acc, s) => acc + s.weight, 0);
   const expectedConfidence = Math.round(Math.min(1, Math.max(0, sum)) * 100) / 100;
   if (Math.abs(expectedConfidence - relation.confidence) > 1e-6) {
-    integrityProblems.push(`${label}: confidence ${relation.confidence} does not equal its signals (${expectedConfidence})`);
+    integrityProblems.push(`${label}: confidence ${relation.confidence} ≠ its signals (${expectedConfidence})`);
   }
-}
-
-console.log("\n── evidence integrity ───────────────────────────────────────────");
-console.log(integrityProblems.length === 0 ? "OK — every relation is re-readable and self-consistent" : `${integrityProblems.length} PROBLEMS`);
-for (const p of integrityProblems.slice(0, 20)) console.log(`  ${p}`);
-
-// ── 4. Idempotency ───────────────────────────────────────────────────────────
-const second = await post("/workspace/relations/rebuild", { workspace_id: WS });
-const firstIds = rebuild.relations.map((r) => r.relationId).sort();
-const secondIds = second.relations.map((r) => r.relationId).sort();
-const idempotent = JSON.stringify(firstIds) === JSON.stringify(secondIds) && second.stats.stale_marked_count === 0;
-console.log("\n── idempotency ──────────────────────────────────────────────────");
-console.log(
-  idempotent
-    ? `OK — ${secondIds.length} identical relation ids, 0 marked stale`
-    : `FAILED — first=${firstIds.length} second=${secondIds.length} stale=${second.stats.stale_marked_count}`,
-);
-
-// ── 5. The Agent path ────────────────────────────────────────────────────────
-const viaTool = await post("/tools/call", {
-  knowledge_id: WS,
-  tool_name: "find_cross_repository_relations",
-  params: { limit: 500 },
-});
-const scopes = new Set(viaTool.results.map((r) => r.metadata.scope));
-const sourceTypes = new Set(viaTool.results.map((r) => r.source_type));
-console.log("\n── agent tool ───────────────────────────────────────────────────");
-console.log(
-  `returned=${viaTool.relations.length} scope=${[...scopes].join(",")} source_type=${[...sourceTypes].join(",")} ` +
-    `supported=${viaTool.stats.supported_relation_types.join(",")}`,
-);
-
-// ── 6. Sample evidence, for human review ─────────────────────────────────────
-console.log("\n── sample relations (evidence a person can open) ─────────────────");
-const byType = new Map();
-for (const d of discovered) {
-  if (!byType.has(d.type)) byType.set(d.type, []);
-  byType.get(d.type).push(d);
-}
-for (const [type, items] of byType) {
-  console.log(`\n${type} (${items.length}):`);
-  for (const d of items.slice(0, 4)) {
-    console.log(`  ${d.source} → ${d.target}  confidence=${d.confidence} resolver=${d.resolver}`);
-    for (const e of d.relation.evidence.slice(0, 2)) {
-      console.log(`      ${e.kind}  ${nameOf(e.repositoryId)}/${e.file}:${e.line ?? "?"}  ${JSON.stringify(e.snippet)}`);
+  for (const e of relation.evidence) {
+    if (![relation.source.repositoryId, relation.target.repositoryId].includes(e.repositoryId)) {
+      integrityProblems.push(`${label}: evidence attributed to a third repository`);
     }
+    const verdict = await checkEvidence(e);
+    provenance.checked++;
+    if (verdict.ok === true) provenance.ok++;
+    else if (verdict.ok === null) provenance.unverifiable++;
+    else provenance.bad.push(`${label} ${e.kind} ${e.file}:${e.line} — ${verdict.reason}`);
   }
 }
+console.log(
+  `evidence checked=${provenance.checked} matched=${provenance.ok} unverifiable=${provenance.unverifiable} ` +
+    `mismatched=${provenance.bad.length}`,
+);
+for (const bad of provenance.bad.slice(0, 20)) console.log(`  ${bad}`);
+console.log(integrityProblems.length === 0 ? "structural integrity: OK" : `structural integrity: ${integrityProblems.length} PROBLEMS`);
+for (const p of integrityProblems.slice(0, 20)) console.log(`  ${p}`);
+report.provenance = provenance;
+report.evidence_integrity = { problems: integrityProblems };
+if (provenance.bad.length > 0) failures.push(`${provenance.bad.length} evidence lines do not match the source`);
+if (integrityProblems.length > 0) failures.push(`${integrityProblems.length} structural integrity problems`);
+
+// ── 4. Import and HTTP relations, in full, for manual review ─────────────────
+async function sample(type, cap) {
+  const items = discovered.filter((d) => d.type === type);
+  const out = [];
+  for (const { relation } of items.slice(0, cap)) {
+    const rows = [];
+    for (const e of relation.evidence) {
+      const verdict = await checkEvidence(e);
+      rows.push({
+        kind: e.kind,
+        repository: nameOf(e.repositoryId),
+        file: e.file,
+        line: e.line,
+        snippet: e.snippet,
+        metadata: e.metadata,
+        source_matches: verdict.ok,
+        note: verdict.reason,
+      });
+    }
+    out.push({
+      source: nameOf(relation.source.repositoryId),
+      source_file: relation.source.file,
+      target: nameOf(relation.target.repositoryId),
+      target_symbol: relation.target.symbol ?? null,
+      target_qualified_name: relation.target.qualifiedName ?? null,
+      confidence: relation.confidence,
+      signals: relation.signals.map((s) => s.type),
+      evidence: rows,
+      verified: rows.every((r) => r.source_matches !== false),
+    });
+  }
+  return { total: items.length, sampled: out.length, items: out };
+}
+
+const importSample = await sample("import_dependency", 40);
+const httpSample = await sample("http_call", 20);
+console.log("\n── import_dependency ────────────────────────────────────────────");
+console.log(`total=${importSample.total} sampled=${importSample.sampled} verified=${importSample.items.filter((i) => i.verified).length}`);
+for (const item of importSample.items.slice(0, 12)) {
+  const statement = item.evidence.find((e) => e.kind === "import_statement");
+  console.log(
+    `  ${item.source}/${item.source_file}:${statement?.line} → ${item.target}` +
+      `${item.target_symbol ? `::${item.target_symbol}` : ""}  ${JSON.stringify(statement?.snippet)}` +
+      `  ${statement?.source_matches === true ? "✓ source" : statement?.source_matches === null ? "? unfetchable" : "✗ MISMATCH"}`,
+  );
+}
+console.log("\n── http_call ────────────────────────────────────────────────────");
+console.log(`total=${httpSample.total} sampled=${httpSample.sampled} verified=${httpSample.items.filter((i) => i.verified).length}`);
+for (const item of httpSample.items) {
+  console.log(`  ${item.source} → ${item.target} ${item.target_qualified_name} confidence=${item.confidence}`);
+  for (const e of item.evidence) console.log(`      ${e.kind} ${e.repository}/${e.file}:${e.line} ${JSON.stringify(e.snippet)}`);
+}
+report.import_manual_validation = {
+  sampled: importSample.sampled,
+  total: importSample.total,
+  verified: importSample.items.filter((i) => i.verified).length,
+  false_positive: importSample.items.filter((i) => !i.verified).length,
+  items: importSample.items,
+};
+report.http_manual_validation = {
+  sampled: httpSample.sampled,
+  total: httpSample.total,
+  verified: httpSample.items.filter((i) => i.verified).length,
+  false_positive: httpSample.items.filter((i) => !i.verified).length,
+  items: httpSample.items,
+};
+
+// ── 5. Negative cases, scanned over what was actually produced ───────────────
+console.log("\n── negative cases ───────────────────────────────────────────────");
+const negative = [];
+function record(name, passed, detail) {
+  negative.push({ name, passed, detail });
+  console.log(`  ${passed ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+// Every relation must carry the evidence its type requires — no edge may rest on a
+// name or a path alone.
+const REQUIRED_EVIDENCE = {
+  package_dependency: ["package_manifest_dependency", "package_manifest_name"],
+  import_dependency: ["import_statement"],
+  http_call: ["http_client_call", "http_route_definition"],
+};
+const missingEvidence = discovered.filter(({ relation }) =>
+  (REQUIRED_EVIDENCE[relation.type] ?? []).some((kind) => !relation.evidence.some((e) => e.kind === kind)),
+);
+record("every relation carries its type's required evidence", missingEvidence.length === 0, `${missingEvidence.length} without`);
+
+// A symbol-level target must be backed by a package-name match, never by the symbol.
+const symbolWithoutPackage = discovered.filter(
+  ({ relation }) =>
+    relation.target.symbol &&
+    relation.type === "import_dependency" &&
+    !relation.signals.some((s) => s.type === "package_provided_in_workspace"),
+);
+record("no symbol-level edge without a package match", symbolWithoutPackage.length === 0, `${symbolWithoutPackage.length} found`);
+
+// An http_call must name its callee independently of the path.
+const httpWithoutTarget = discovered.filter(
+  ({ relation }) => relation.type === "http_call" && !relation.signals.some((s) => s.type === "service_target_identified"),
+);
+record("no http_call on path agreement alone", httpWithoutTarget.length === 0, `${httpWithoutTarget.length} found`);
+
+// A package relation must quote a manifest line, not prose that mentions the package.
+const packageFromProse = [];
+for (const { relation } of discovered.filter((d) => d.type === "package_dependency")) {
+  const dependency = relation.evidence.find((e) => e.kind === "package_manifest_dependency");
+  if (!dependency?.file?.endsWith("package.json")) packageFromProse.push(relation.relationId);
+}
+record("every package edge quotes a package.json", packageFromProse.length === 0, `${packageFromProse.length} from other files`);
+
+// Confidence must be reproducible from the listed signals.
+record("confidence equals the sum of its signals", integrityProblems.filter((p) => p.includes("≠")).length === 0);
+
+// A whole Workspace that must produce nothing: Phase 2A's ten real libraries, chosen
+// for being topically distinct, none of which depends on another. Anything discovered
+// there is either a real dependency nobody noticed or a false positive — and either way
+// it has to be looked at, which is why the edges are printed rather than counted.
+const negativeWorkspace = process.env.NEGATIVE_WS;
+if (negativeWorkspace) {
+  const unrelated = await post("/workspace/relations/rebuild", { workspace_id: negativeWorkspace });
+  const found = unrelated.relations.map(
+    (r) => `${r.source.repositoryId}→${r.target.repositoryId} (${r.type})`,
+  );
+  record(
+    `ten unrelated real repositories produce no relation (${negativeWorkspace})`,
+    unrelated.relations.length === 0,
+    found.length ? found.join(", ") : `${unrelated.stats.workspace_repository_count} repositories, 0 edges`,
+  );
+  report.negative_workspace = {
+    workspace_id: negativeWorkspace,
+    repository_count: unrelated.stats.workspace_repository_count,
+    covered: unrelated.stats.covered_repository_count,
+    manifests: unrelated.stats.manifest_count,
+    candidates: unrelated.stats.candidate_count,
+    relations: unrelated.relations.length,
+    edges: found,
+  };
+}
+
+report.negative_cases = negative;
+report.negative_cases_passed = negative.filter((n) => n.passed).length;
+report.negative_cases_total = negative.length;
+if (negative.some((n) => !n.passed)) failures.push("a negative case failed");
+
+// ── 6. Idempotency over three rebuilds ───────────────────────────────────────
+console.log("\n── idempotency ──────────────────────────────────────────────────");
+const runs = [{ ids: rebuild.relations.map((r) => r.relationId).sort(), stats }];
+for (let i = 0; i < 2; i++) {
+  const again = await post("/workspace/relations/rebuild", { workspace_id: WS });
+  runs.push({ ids: again.relations.map((r) => r.relationId).sort(), stats: again.stats });
+}
+const idsEqual = runs.every((r) => JSON.stringify(r.ids) === JSON.stringify(runs[0].ids));
+const noStale = runs.slice(1).every((r) => r.stats.stale_marked_count === 0);
+const duplicates = runs[0].ids.length - new Set(runs[0].ids).size;
+console.log(
+  `${runs.map((r) => r.ids.length).join(" / ")} relations  identical=${idsEqual}  ` +
+    `stale=${runs.map((r) => r.stats.stale_marked_count).join("/")}  duplicate ids=${duplicates}`,
+);
+report.rebuild = {
+  relation_count: runs[0].ids.length,
+  partial: stats.partial,
+  idempotent: idsEqual && noStale && duplicates === 0,
+  duplicate_relation_ids: duplicates,
+  latencies_ms: runs.map((r) => r.stats.total_latency_ms),
+  total_latency_ms: stats.total_latency_ms,
+};
+if (!report.rebuild.idempotent) failures.push("rebuild is not idempotent");
+
+// ── 7. The Agent path ────────────────────────────────────────────────────────
+console.log("\n── agent tools ──────────────────────────────────────────────────");
+const toolsList = await post("/tools/list", { knowledge_id: WS });
+const toolNames = toolsList.tools.map((t) => t.name);
+const relationTool = toolsList.tools.find((t) => t.name === "find_cross_repository_relations");
+console.log(`tools/list: ${toolNames.join(", ")}`);
+
+const calls = {};
+async function callTool(label, params) {
+  const data = await post("/tools/call", { knowledge_id: WS, tool_name: "find_cross_repository_relations", params });
+  const scopes = [...new Set(data.results.map((r) => r.metadata.scope))];
+  calls[label] = {
+    returned: data.relations.length,
+    scopes,
+    types: [...new Set(data.relations.map((r) => r.type))],
+    supported: data.stats.supported_relation_types,
+  };
+  console.log(`  ${label.padEnd(28)} returned=${data.relations.length} scope=${scopes.join(",")} types=${calls[label].types.join(",")}`);
+  return data;
+}
+await callTool("all", { limit: 500 });
+await callTool("package only", { relation_type: "package_dependency", limit: 500 });
+await callTool("http only", { relation_type: "http_call", limit: 500 });
+const firstRepositoryId = setup.repos[0].repository_id;
+await callTool("repository filtered", { repository_id: firstRepositoryId, limit: 500 });
+await callTool("import only", { relation_type: "import_dependency", limit: 500 });
+
+const scopeOk = Object.values(calls).every((c) => c.returned === 0 || (c.scopes.length === 1 && c.scopes[0] === "workspace"));
+const description = relationTool?.description ?? "";
+const overclaims = [/完整调用/, /full call graph/i, /impact analysis/i, /影响面分析(?!)/].filter((re) => re.test(description) && !/不提供|不会|does NOT|never/i.test(description));
+console.log(`  scope=workspace on every call: ${scopeOk}`);
+report.agent_tools = {
+  tools_listed: toolNames,
+  relation_tool_present: Boolean(relationTool),
+  description_mentions_verified: /验证|verified/i.test(description),
+  description_disclaims_multi_hop: /多跳|multi-hop|不提供/i.test(description),
+  calls,
+  scope_ok: scopeOk,
+};
+if (!relationTool) failures.push("find_cross_repository_relations missing from tools/list");
+if (!scopeOk) failures.push("a tools/call result was not scope=workspace");
+if (overclaims.length) failures.push("the relation tool description overclaims");
+
+// ── 8. Repository-level graph view ───────────────────────────────────────────
+const graph = await post("/workspace/relations/graph", { workspace_id: WS });
+report.graph = {
+  nodes: graph.graph.nodes.length,
+  edges: graph.graph.edges.length,
+  by_type: graph.graph.edges.reduce((acc, e) => ({ ...acc, [e.type]: (acc[e.type] ?? 0) + 1 }), {}),
+};
+console.log(`\ngraph: ${report.graph.nodes} repositories, ${report.graph.edges} crossing edges`);
 
 // ── Report ───────────────────────────────────────────────────────────────────
-const report = {
-  workspace_id: WS,
-  generated_from: setupPath,
-  rebuild_stats: stats,
-  failures: rebuild.failures,
-  relation_count: rebuild.relations.length,
-  by_type: Object.fromEntries([...byType].map(([t, items]) => [t, items.length])),
-  package_dependency_ground_truth: {
-    expected: expectedSet.size,
-    found: foundExpected.length,
-    recall,
-    missing: missingExpected,
-    found_outside_declared_list: extraDiscovered,
-  },
-  evidence_integrity: { problems: integrityProblems },
-  idempotent,
-  agent_tool: {
-    returned: viaTool.relations.length,
-    scopes: [...scopes],
-    source_types: [...sourceTypes],
-    supported_relation_types: viaTool.stats.supported_relation_types,
-  },
-  edges: discovered.map((d) => ({
-    source: d.source,
-    target: d.target,
-    type: d.type,
-    confidence: d.confidence,
-    resolver: d.resolver,
-    evidence: d.relation.evidence.map((e) => ({
-      kind: e.kind,
-      repository: nameOf(e.repositoryId),
-      file: e.file,
-      line: e.line,
-      snippet: e.snippet,
-    })),
-  })),
-};
+report.repository_count = setup.repos.length;
+report.relation_count = rebuild.relations.length;
+report.by_type = discovered.reduce((acc, d) => ({ ...acc, [d.type]: (acc[d.type] ?? 0) + 1 }), {});
+report.failures_summary = failures;
 writeFileSync(outputPath, JSON.stringify(report, null, 2));
 console.log(`\nwrote ${outputPath}`);
 
-const failed =
-  integrityProblems.length > 0 ||
-  !idempotent ||
-  scopes.size !== 1 ||
-  !scopes.has("workspace") ||
-  (recall !== null && recall < 0.8);
-if (failed) {
-  console.error("\nEVALUATION FAILED — see the sections above.");
+if (failures.length) {
+  console.error(`\nEVALUATION FAILED:\n  ${failures.join("\n  ")}`);
   process.exit(1);
 }
 console.log("\nEVALUATION PASSED");

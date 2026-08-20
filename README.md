@@ -136,8 +136,11 @@ Existing information → Reusable memory assets → Fewer turns → Less rework 
   selected relation types: `package_dependency`, `import_dependency` and `http_call`. Each edge
   carries the file, line and verbatim snippet on both sides. Nothing is inferred from a shared
   symbol name, a matching route path or an LLM's opinion — two repositories that both export
-  `parse`, or both serve `GET /users/:id`, produce no edge at all. There is **no cross-repository
-  call graph, no multi-hop traversal and no impact analysis**.
+  `parse`, or both serve `GET /users/:id`, produce no edge at all. Both module spellings are
+  read (`import x from "pkg"` and `var x = require('pkg')`), and a router mounted at
+  `app.use("/api", router)` is indexed at the path the service really serves. Where the served
+  path cannot be read, the endpoint is left out rather than claimed. There is **no
+  cross-repository call graph, no multi-hop traversal and no impact analysis**.
   See [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区).
 
 > Wiki keeps Agents from reading every file list before getting to work. CodeGraph doesn't just tell them "the code is here" — it tells them "changing this might affect those."

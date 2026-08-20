@@ -134,7 +134,9 @@ $EDITOR .env       # 填入两组 LLM 参数（memory 组 + proxy 组）
   在此之上，Workspace 还能发现**有真实源码证据支撑的跨仓库静态关系**，当前支持三类：
   `package_dependency`、`import_dependency`、`http_call`。每条边都带两端的文件、行号和逐字片段。
   同名符号、相同路由路径、LLM 的判断**都不能**成边——两个仓库都导出 `parse`、或都提供
-  `GET /users/:id`，输出的是**零条**关系。**不提供**跨仓调用图、多跳链路推理或影响面分析。
+  `GET /users/:id`，输出的是**零条**关系。`import x from "pkg"` 和 `var x = require('pkg')`
+  两种写法都读；`app.use("/api", router)` 挂载的路由按服务**真正提供**的路径索引，读不出真实
+  路径时宁可不收录也不臆造。**不提供**跨仓调用图、多跳链路推理或影响面分析。
   详见 [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区)。
 
 > Wiki 不让 Agent 先读完所有文件目录再开工。CodeGraph 不只告诉它“代码在这”，还告诉它“改了可能影响哪”。

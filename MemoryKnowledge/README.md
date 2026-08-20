@@ -358,8 +358,28 @@ Phase 2A 回答"代码在哪"，Phase 2B 开始回答"这些仓库**凭什么**�
 | 关系 | 证据 | 端点粒度 |
 | --- | --- | --- |
 | `package_dependency` | A 的 `package.json` 依赖键 == B 的 `package.json` `name` | 仓库级 |
-| `import_dependency` | A 某源文件的 import 语句命中 B 发布的包；能唯一定位时再落到 B 的导出符号 | 文件级 → 符号级 |
-| `http_call` | A 的 `fetch` / `axios.<method>` 调用命中 B 的 route 节点，**且**调用点通过 host / base 常量 / 环境变量 / 配置字段指名 B | 符号级 |
+| `import_dependency` | A 某源文件的 `import` 语句**或** `require()` 命中 B 发布的包；能唯一定位时再落到 B 的导出符号 | 文件级 → 符号级 |
+| `http_call` | A 的 `fetch` / `axios.<method>` 调用命中 B **实际提供**的 route，**且**调用点通过 host / base 常量 / 环境变量 / 配置字段指名 B | 符号级 |
+
+**两种模块写法都读**（Phase 2B.5）：`import x from "pkg"` 走 engine 的 `import` 节点，
+`var x = require('pkg')` 走 `variable` / `constant` 节点上逐字的 `= require('pkg')` 签名，
+两者产出同一种 `import_dependency` 证据，`metadata.reference_form` 记录是哪一种。
+这不是补齐语法糖：Express 生态那 12 个真实仓库全是 CommonJS，只读 `import` 节点时
+**一条 import 关系都产不出来**。已知盲区：解构 `const { a } = require('pkg')` 在 engine 里
+不产生任何节点，属于漏报，不会误报。
+
+**路由挂载前缀会被还原**（Phase 2B.5）：`app.use("/api", router)` + `router.get("/users/:id")`
+索引成服务真正提供的 `/api/users/:id`，挂载链上每一条 `app.use(...)` 都作为
+`http_route_mount` 证据带文件行号一起返回。前缀不是字符串字面量（`app.use(PREFIX, r)`）
+时不做组合。**更重要的是**：挂载不明的 Router 上的 handler **不再被当作 endpoint 收录**——
+对四个真实 Express 应用的实测显示，engine 报出的 50 个 handler 里只有 22 个真的服务于它
+声明的路径，把 `/register` 当成 endpoint 会让调 `/register` 的客户端误命中一条服务端
+根本没有的路由。宁可漏（`stats.route_unmounted_count` 会报出漏了多少）也不误报。
+
+engine 侧的硬限制（实测得出，非推测）：framework resolver 只对**字面量名为 `app` 或
+`router`** 的 receiver 产出 route 节点，`server.get(...)` / `apiRouter.get(...)` /
+`fastify.get(...)` 一律没有节点；应用在函数内部构造（json-server 那种）也没有节点。
+这属于 parser 侧缺口，本层无论怎么写都看不见。
 
 **未实现**（已建模但不产出）：`rpc_call` / `grpc_call` / `event_relation` /
 `schema_relation`。CodeGraph 里没有 IDL、没有字符串字面量、没有 broker topic，产出它们只能靠猜。
@@ -375,6 +395,11 @@ signal 都无法替代缺失的必需 signal。
 **部分失败不会清空图**：一个 CodeGraph 读不出来只会进 `failures[]` 并置 `stats.partial`，
 它的既有关系原样保留。只有**两端仓库本次都成功读取**且关系没有被重新产出，才会标记 `stale`。
 一次索引故障永远不能删掉整张图。
+
+**成员变化则是另一回事**（Phase 2B.5）：「索引读不出来」是不确定，「这个 Repository 已经不在
+本 Workspace 了」是调用方刚刚声明的事实。任何一端不在当前成员表里的关系会被**删除**并计入
+`stats.removed_count`，且不受 `skip_stale` 影响——`skip_stale` 收回的是对证据的判断，不是对
+成员关系的判断。删除是安全的：relation id 是确定性哈希，重新绑定再 rebuild 会原样长回来。
 
 Agent 工具：`find_cross_repository_relations`（只读；重建是控制面动作，不对 Agent 开放）。
 每条证据 `source_type = "cross_repository_relation"`、`metadata.scope = "workspace"`——

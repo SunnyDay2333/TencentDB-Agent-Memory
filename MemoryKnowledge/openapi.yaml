@@ -1442,6 +1442,26 @@ paths:
         successfully read and it was not re-produced. One unreadable index can never
         empty a workspace's graph.
 
+        **Membership is enforced separately.** Unbinding a Repository is a fact, not an
+        uncertainty, so relations with an endpoint outside the workspace's current
+        membership are DELETED and counted in `stats.removed_count` — including when
+        `skip_stale` is set, which withholds an opinion about evidence rather than about
+        membership. Re-binding the repository and rebuilding restores the identical ids.
+
+        **Mounted routers are composed.** `app.use("/api", router)` plus
+        `router.get("/users/:id")` is indexed as the endpoint the service really serves,
+        `/api/users/:id`, and each `app.use(...)` in the chain is emitted as its own
+        `http_route_mount` evidence entry. A mount whose prefix is not a string literal
+        (`app.use(PREFIX, router)`) is left uncomposed: the router keeps its declared
+        paths and the endpoint is simply not matched. `stats.route_mount_count`,
+        `stats.route_mount_resolved_count` and `stats.route_prefixed_count` report what
+        was seen, followed and relocated.
+
+        **Both module spellings are read.** `import x from "pkg"` and
+        `var x = require('pkg')` produce the same `import_dependency` evidence; the
+        evidence records which one under `metadata.reference_form`. A destructured
+        `const { a } = require('pkg')` is not visible to the engine and is missed.
+
         Relation types produced by this build: `package_dependency`,
         `import_dependency`, `http_call`. `rpc_call`, `grpc_call`, `event_relation` and
         `schema_relation` are modelled but NOT discovered.

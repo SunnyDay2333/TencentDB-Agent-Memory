@@ -109,27 +109,57 @@ on each other (`express` → `serve-static` → `send` → `etag`/`fresh`/`range
 so on). Phase 2A's ten unrelated libraries are the wrong dataset here — with no real
 dependency between any two, precision is trivially 1.0 and recall is undefined.
 
+Four scripts, run in this order:
+
 ```bash
+# 1. Repositories, CodeGraph builds, Workspace bindings — all through the Panel API.
+#    Waits for every graph to reach ready, registers its meta asset, then binds it.
 TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
   OUT=/tmp/p2b-live.json node scripts/acceptance/phase2b-live-setup.mjs
 
-# wait for every code graph to reach status=ready
+# 2. Ground truth, fetched from GitHub at the indexed commits — NOT from the Hub.
+SETUP=/tmp/p2b-live.json OUT=/tmp/p2b-package-gt.json \
+  node scripts/acceptance/phase2b-package-ground-truth.mjs
 
-TDAI_SERVICE_ID=<instance-id> SETUP=/tmp/p2b-live.json OUT=/tmp/p2b-eval.json \
-  node scripts/acceptance/phase2b-live-eval.mjs
+# 3. Rebuild, metrics, provenance, negative cases, idempotency, agent tools.
+TDAI_SERVICE_ID=<instance-id> SETUP=/tmp/p2b-live.json GT=/tmp/p2b-package-gt.json \
+  OUT=/tmp/p2b-eval.json node scripts/acceptance/phase2b-live-eval.mjs
+
+# 4. Isolation, membership, re-index, partial failure. Mutates Workspaces, so it runs last.
+TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
+  SETUP=/tmp/p2b-live.json OUT=/tmp/p2b-lifecycle.json \
+  node scripts/acceptance/phase2b-live-lifecycle.mjs
+
+# optional: rebuild cost at 5 / 10 / 12 repositories on the deployed Hub
+TDAI_SERVICE_ID=<instance-id> TDAI_TEAM_ID=<team-id> TDAI_USER_KEY=<user-key> \
+  SETUP=/tmp/p2b-live.json OUT=/tmp/p2b-perf.json \
+  node scripts/acceptance/phase2b-live-performance.mjs
 ```
 
-The evaluation rebuilds the workspace's relations through the production API and checks:
+Step 2 is what makes the recall number mean anything. `phase2b-package-ground-truth.mjs`
+reads each repository's `package.json` from `raw.githubusercontent.com` at the exact
+commit the Hub indexed and derives the edges from those files — it never reads the
+relation store, the checkouts, or the tool's output. The hand-written list in
+`phase2b-dataset.mjs` is kept as a conservative floor, written before any of this ran.
 
-- **recall** against the npm dependency graph declared in `phase2b-dataset.mjs` — written
-  down from the registry, not read back off what the tool produced;
-- **evidence integrity** — every relation names a file, a line and a verbatim snippet on
-  both sides, both endpoints are different repositories in this workspace, and
-  `confidence` equals the sum of its own listed signals;
-- **idempotency** — a second rebuild yields identical relation ids and marks nothing stale;
-- **the Agent path** — `tools/call → find_cross_repository_relations` returns the same
-  relations with `metadata.scope: "workspace"`.
+The evaluation checks:
 
-Precision against the declared list is reported but not asserted: the list is deliberately
-conservative, so an edge outside it is usually a real dependency nobody bothered to
-enumerate. Every such edge is printed with its evidence for review.
+- **precision / recall / F1** for `package_dependency` against that external list;
+- **provenance from outside the Hub** — every evidence file and line is re-fetched from
+  GitHub and the snippet must be findable there. A relation that cannot be re-read
+  elsewhere is not evidence;
+- **import and http relations in full**, each auto-checked against the real file and
+  left in the report for a person to read;
+- **negative cases** — no edge may rest on a shared symbol name, a shared route path, a
+  package named only in prose, or an unnamed callee;
+- **idempotency** over three consecutive rebuilds — identical ids, nothing stale, no
+  duplicates;
+- **the Agent path** — `tools/list` advertises the relation tool and `tools/call`
+  returns `scope: "workspace"` under every filter.
+
+The lifecycle script changes the world underneath a live graph: two Workspaces over the
+same repositories (isolation and cross-tenant probing), unbind/rebuild/re-bind
+(membership), `code-graph/sync` (refresh), and deleting a CodeGraph the Workspace
+depends on (partial failure must not empty the graph).
+
+The last recorded run is checked in as `phase2b-live-result.json`.
