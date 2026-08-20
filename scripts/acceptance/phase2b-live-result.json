@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-08-20T14:46:25.516Z",
-  "commit": "07ed2c5953087d95ce598aa923c840cc2a2ccbbf",
+  "timestamp": "2026-08-20T14:48:19.102Z",
+  "commit": "51a3fba25702f89a66176fb8164bbdc9111586e5",
   "phase": "2B.5",
   "workspace_id": "ws-h61u4o2u",
   "knowledge_base_url": "http://127.0.0.1:8424/v3",
@@ -64,11 +64,11 @@
     "idempotent": true,
     "duplicate_relation_ids": 0,
     "latencies_ms": [
-      353,
-      73,
-      23
+      55,
+      41,
+      19
     ],
-    "total_latency_ms": 353
+    "total_latency_ms": 55
   },
   "negative_case_pass_rate": 1,
   "negative_cases_passed": 7,
@@ -258,7 +258,7 @@
     "partial_failure": {
       "workspace": "ws-u3a2z598",
       "probe_repository": "repo-6wtdgcdp",
-      "probe_graph": "cg-r604rlqr",
+      "probe_graph": "cg-i15z8klk",
       "probe_graph_status_before_delete": "ready",
       "relations_when_healthy": 2,
       "relations_after_break": 2,
@@ -267,7 +267,7 @@
         {
           "repository_id": "repo-6wtdgcdp",
           "repository_name": "P2B Live · mime-types (partial-failure probe)",
-          "asset_id": "cg-r604rlqr",
+          "asset_id": "cg-i15z8klk",
           "reason": "not_found"
         }
       ],
@@ -387,17 +387,17 @@
         "candidates": 15,
         "verified": 15,
         "latencies_ms": [
-          20,
-          13,
-          12
+          14,
+          15,
+          9
         ],
-        "median_total_ms": 13,
-        "load_ms": 1,
-        "index_ms": 6,
-        "discovery_ms": 1,
+        "median_total_ms": 14,
+        "load_ms": 0,
+        "index_ms": 5,
+        "discovery_ms": 0,
         "verification_ms": 0,
-        "persist_ms": 4,
-        "per_repository_ms": 2.6
+        "persist_ms": 3,
+        "per_repository_ms": 2.8
       },
       {
         "repositories": 10,
@@ -412,17 +412,17 @@
         "candidates": 42,
         "verified": 42,
         "latencies_ms": [
-          20,
-          16,
-          17
+          18,
+          15,
+          15
         ],
-        "median_total_ms": 17,
+        "median_total_ms": 15,
         "load_ms": 0,
-        "index_ms": 6,
-        "discovery_ms": 0,
+        "index_ms": 4,
+        "discovery_ms": 1,
         "verification_ms": 0,
-        "persist_ms": 10,
-        "per_repository_ms": 1.7
+        "persist_ms": 9,
+        "per_repository_ms": 1.5
       },
       {
         "repositories": 12,
@@ -437,20 +437,20 @@
         "candidates": 57,
         "verified": 57,
         "latencies_ms": [
-          27,
-          16,
-          17
+          19,
+          17,
+          30
         ],
-        "median_total_ms": 17,
+        "median_total_ms": 19,
         "load_ms": 1,
-        "index_ms": 4,
+        "index_ms": 10,
         "discovery_ms": 1,
         "verification_ms": 0,
-        "persist_ms": 10,
-        "per_repository_ms": 1.417
+        "persist_ms": 15,
+        "per_repository_ms": 1.583
       }
     ],
-    "per_repository_growth": 0.545
+    "per_repository_growth": 0.5653571428571429
   },
   "route_survey": {
     "workspace_id": "ws-ycvs3tf7",

@@ -87,8 +87,9 @@ Tenant: `service_id = default`, `team_id = team-xkfhl4anh3`.
 The Knowledge Service bundle running during validation was built from the freeze commit
 with the project's own `npm run build` and deployed into the running Hub
 (`md5 dfd7f603752fc9a81e7da0e4be84199b`, identical on host and inside the container).
-The container image was rebuilt from the same commit with
-`deploy/dockerhub/publish.sh memory-hub` and is the canonical artifact.
+Every live figure in this report — evaluation, lifecycle, route survey and performance —
+was produced against that one bundle. The container image was rebuilt from the same
+commit with `deploy/dockerhub/publish.sh memory-hub` and is the canonical artifact.
 
 Workspaces used:
 
@@ -514,11 +515,11 @@ Live, on the deployed Hub, median of three rebuilds each:
 
 | repositories | median total | load | index | discover | verify | persist | per repository |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 13 ms | 1 | 6 | 1 | 0 | 4 | 2.60 ms |
-| 10 | 17 ms | 0 | 6 | 0 | 0 | 10 | 1.70 ms |
-| 12 | 17 ms | 1 | 4 | 1 | 0 | 10 | 1.42 ms |
+| 5 | 14 ms | 0 | 5 | 0 | 0 | 3 | 2.8 ms |
+| 10 | 15 ms | 0 | 4 | 1 | 0 | 9 | 1.5 ms |
+| 12 | 19 ms | 1 | 10 | 1 | 0 | 15 | 1.583 ms |
 
-Per-repository cost **falls** as the workspace grows (×0.55 from 5 to 12), which is the
+Per-repository cost **falls** as the workspace grows (×0.57 from 5 to 12), which is the
 signature of index lookups rather than an all-pairs scan. Index sizes at 12 repositories:
 12 manifests, 0 exported symbols (CommonJS), 0 routes, 0 client calls, 27 files scanned,
 57 candidates, 57 verified.
@@ -535,9 +536,10 @@ The authored benchmark (`relation-performance.e2e.test.ts`) independently measur
 | MemoryKnowledge `npx tsc --noEmit` | clean |
 | MemoryKnowledge `npm test` | **463 passed / 9 skipped** (28 files passed, 1 skipped) |
 | MemoryKnowledge `npm run build` | clean, 13 files |
-| MemoryCore `npm test` | **37 passed** |
-| MemoryPanel `npx tsc --noEmit` / `npm test` | clean / **29 passed** |
+| MemoryCore `npm test` / `npm run build` | **37 passed** / clean |
+| MemoryPanel `npx tsc --noEmit` / `npm test` / `npm run build` | clean / **29 passed** / clean |
 | MemoryProxy `npx tsc --noEmit` / `npm test` | clean / **30 passed** |
+| `deploy/dockerhub/publish.sh memory-hub` | image built from the freeze commit, secret spot-check passed |
 | Phase 2A live code retrieval (`ws-86dpprsj`, 10 repositories) | Recall@1 **1.000**, Recall@3 **1.000**, evidence hit **100%**, routing fallback 8.3%, partial failure 0% — identical to the recorded Phase 2A baseline |
 | Phase 1 live wiki retrieval | see §22 |
 
