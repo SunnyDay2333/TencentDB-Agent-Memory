@@ -88,8 +88,13 @@ The Knowledge Service bundle running during validation was built from the freeze
 with the project's own `npm run build` and deployed into the running Hub
 (`md5 dfd7f603752fc9a81e7da0e4be84199b`, identical on host and inside the container).
 Every live figure in this report — evaluation, lifecycle, route survey and performance —
-was produced against that one bundle. The container image was rebuilt from the same
-commit with `deploy/dockerhub/publish.sh memory-hub` and is the canonical artifact.
+was produced against that one bundle. The container image was then rebuilt from the same
+commit with `deploy/dockerhub/publish.sh memory-hub`, the Hub was **recreated from that
+image** with `deploy/global-images/start-memory-hub.sh`, and the evaluation was run once
+more on the fresh container: the bundle inside it carries the same md5 and every number
+reproduced — 26/26 package edges, 114/114 evidence entries, 31/31 imports, three identical
+rebuilds, `scope: workspace` on every tool call. The image is the canonical artifact and
+it is what is running.
 
 Workspaces used:
 
@@ -541,9 +546,14 @@ The authored benchmark (`relation-performance.e2e.test.ts`) independently measur
 | MemoryProxy `npx tsc --noEmit` / `npm test` | clean / **30 passed** |
 | `deploy/dockerhub/publish.sh memory-hub` | image built from the freeze commit, secret spot-check passed |
 | Phase 2A live code retrieval (`ws-86dpprsj`, 10 repositories) | Recall@1 **1.000**, Recall@3 **1.000**, evidence hit **100%**, routing fallback 8.3%, partial failure 0% — identical to the recorded Phase 2A baseline |
-| Phase 1 live wiki retrieval | see §22 |
+| Phase 1 live wiki retrieval (`ws-9ygkwtcy`, 22 repositories, real ingest + real LLM rerank) | Recall@1 **0.833**, Recall@3 **1.000**, evidence from the expected repository **100%**, routing fallback 0%, partial failure 0%; routed `tools/call` opened 2/22 repositories against an exhaustive baseline of 22/22 — matching the recorded Phase 1 baseline |
 
 The 9 skipped tests are pre-existing (they were 9 before this round as well).
+
+Both live regressions were run against the freeze bundle after the relations changes, and
+both reproduce their recorded baselines exactly. `search_wikis`, `search_code`,
+`code_callers` and `code_callees` all still answer, and `/v3/tools/list` still advertises
+them alongside `find_cross_repository_relations`.
 
 ---
 
