@@ -116,6 +116,12 @@ Team
 
     Workspace
       └── CrossRepositoryRelation (rel-)   已用真实源码证据验证过的跨仓依赖
+
+跨仓库路径（Phase 2C）**不落库**，按查询即时组合，因此没有第二份图存储、也没有需要
+失效的缓存：关系变了路径自然跟着变。
+
+    VerifiedCrossRepositoryRelation × N
+      └── VerifiedWorkspacePath (wpath-)   按明确组合规则串起来的多跳路径
 ```
 
 | 概念 | 代码类型 | ID 前缀 | Metadata `asset_type` | Knowledge entity `type` |
@@ -140,6 +146,7 @@ Team
 /v3/workspace/wiki/search                     # 跨仓库文档检索
 /v3/workspace/code/search | callers | callees # 跨仓库代码检索（逐仓解析后汇总）
 /v3/workspace/relations/rebuild | search | graph  # 跨仓库关系（Phase 2B）
+/v3/workspace/relations/paths | paths/bounds     # 跨仓库路径组合（Phase 2C）
 ```
 
 约定：
@@ -267,7 +274,7 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
 只读白名单之外的工具名（含全部管理动作）一律 403。
 
 **MCP stdio 是同等的正式入口**（Phase 2B.5 决议：Option A）。HTTP Agent 面有的 Workspace
-能力，stdio 侧一个不少，共 6 个工具：
+能力，stdio 侧一个不少，共 7 个工具：
 
 | MCP 工具 | 转发到 | evidence scope |
 | --- | --- | --- |
@@ -277,12 +284,15 @@ curl -sS -X POST http://127.0.0.1:8421/v3/tools/call \
 | `workspace_code_callers` | `/v3/workspace/code/callers` | `repository` |
 | `workspace_code_callees` | `/v3/workspace/code/callees` | `repository` |
 | `workspace_find_cross_repository_relations` | `/v3/workspace/relations/search` | **`workspace`** |
+| `workspace_find_cross_repository_paths` | `/v3/workspace/relations/paths` | **`workspace`** |
 
 每个都只是转发到 `/v3/tools/call` 用的**同一条** HTTP 路由，不存在第二份检索或关系发现实现。
 `workspace_` 前缀是有意义的：`code_callers` 是**单个 CodeGraph 内**的调用关系
 （`scope=repository`），`workspace_code_callers` 是 Workspace 内每个仓库**各自独立**解析后汇总
 （仍然 `scope=repository`，不构成跨仓调用链）；只有
-`workspace_find_cross_repository_relations` 返回真正跨越仓库边界的边（`scope=workspace`）。
+`workspace_find_cross_repository_relations` 返回真正跨越仓库边界的边（`scope=workspace`）；
+`workspace_find_cross_repository_paths` 是**唯一**会把这些边串起来的工具，而且只按显式的
+组合规则串（见下文 Phase 2C），绝不因为图上连通就给出更强的结论。
 
 启动 stdio server 时必须提供租户：
 
@@ -455,6 +465,115 @@ Agent 工具（`/v3/tools/call` 五种过滤全部 `scope=workspace`）。
 
 性能：live Hub 上 5 / 10 / 12 仓库单仓成本 2.60 → 1.70 → 1.42 ms（不升反降）；
 authored benchmark 在 5 / 10 / 20 仓库上同样结论——走的是索引查表而非 O(N² × nodes)。
+
+### 跨仓库路径（Phase 2C）
+
+Phase 2B 回答"这两个仓库**凭什么**有关系"，Phase 2C 回答一个更难的问题：
+
+> 已经验证过的多条关系，**什么时候**可以拼成一条有明确语义的路径？
+
+```text
+VerifiedCrossRepositoryRelation（Phase 2B，原样不动）
+  → buildAdjacency          同 (source, target, type) 的关系合并为一条边
+  → composeRelations        按**关系类型有序对**查组合规则矩阵
+  → EndpointCompatibility   两条边到底在仓库 / 文件 / 符号哪一级对上
+  → WorkspacePathFinder     有界遍历，同一路径内不重复访问同一仓库
+  → VerifiedWorkspacePath   带每一跳证据、每个 join 用了哪条规则
+```
+
+**图上连通 ≠ 可以下结论。** 这是整层的地基。
+
+```text
+A --package_dependency--> B --http_call--> C
+```
+
+图上确实连通，含义是"A 打包了 B 的代码，且 B 运行时会请求 C"。它**不是**"A 静态依赖
+C"（C 的代码没进 A 的构建），也**不是**"A 会请求 C"（发请求的是 B）。所以这条链的诚实
+标签是 `graph_connectivity`——而 `graph_connectivity` 是一个**真实答案**，不是找不到答案。
+
+三种语义，界限是硬的：
+
+| semantic | 含义 | 什么时候产出 |
+| --- | --- | --- |
+| `static_dependency` | 每一跳都是构建期 / 源码级引用，所以源仓库的静态闭包到达了目标仓库。**粒度恒为仓库级** | 全 package / import 的链 |
+| `request_flow` | 该调用点执行时会向对方发出这个请求 | **仅**单条已验证的 `http_call` 边 |
+| `graph_connectivity` | 图上连通，不给出更强含义 | 静态跳与 HTTP 跳混合、或两条 HTTP 跳相连 |
+
+**多跳 `request_flow` 在本版本明确不支持**，并且写成了一个测试会去断言的常量
+（`MULTI_HOP_REQUEST_FLOW_IMPLEMENTED = false`）：把两条 HTTP 调用拼起来，需要"中间仓库
+里第一条路由的 handler 是否走到了第二个调用点"这个**仓库内部控制流**事实，而关系图里
+根本没有记录它。哪怕两端落在同一个文件里，那也只是同模块共处，不是控制流。
+
+**组合规则集中在一处**（`src/relations/path/composition.ts`），每条规则有名字、有理由、
+可枚举，被拒绝的组合和被允许的组合一样是一等公民——遍历层自己**不含任何语义**。
+
+**端点兼容不是只看 repository id。** Stage A 审计（`PHASE_2C_STAGE_A_AUDIT.md`）先确定了
+三件事，每一件都改变了设计：
+
+1. `import_dependency` 的 source 端**没有符号**，只有文件——所以 import∘import 的符号级
+   串联从来就不可能，不是因为符号对不上，而是因为有一端根本没有符号；
+2. `http_call` 的 target `symbol` 是**路由标签**（`GET /users/:id`），不是代码符号。
+   一个通用的"符号相等"检查会拿路由标签去比函数名，而且看起来像是能用的功能；
+3. 文件路径是 code-graph 相对的，所以任何文件比较都要先确认是同一个 code graph。
+
+因此 join 的强度分三级（`symbol` / `file` / `repository`），并且**只在本来能比而没比上时
+才扣分**：`package_dependency` 两端天生就到不了文件级，为此扣分是罚它的类型而不是罚它的
+证据；而两端都指名了文件却指向不同文件（同仓库桥接陷阱），才是真的更弱。
+
+**路径可信度**：
+
+```text
+confidence = min(各边 confidence) × Π(各 join 的组合系数)
+```
+
+上界是最弱的那条边，且随跳数只降不升。不用各边相乘：三条独立的 0.9 边不是一个 0.73 的结论，
+那样会让证据充分的长链看起来像瞎猜。真正随长度衰减的是"这些 join 到底是不是它们看起来的
+意思"，组合系数定价的正是这个。每条路径都带 `confidenceBasis`，两个因子都给出来，可手算复现。
+
+**路径不落库**：没有 path 表、没有第二份图存储、没有缓存。因此 rebuild / unbind / 重新索引
+都不需要任何路径维护，路径也不可能比它的证据活得更久（验收里有一条测试：删掉中间那条关系，
+路径立即消失；恢复后**连 pathId 都一样**）。pathId 由**逻辑边身份**（`repoA>repoB:type`）
+构成，不含 relation id——因为 CodeGraph 资产被重建时 relation id 会变（Phase 2B.5 P2 债务 #5）。
+
+**`found: false` 的含义**，以及为什么每个响应都必须带 `coverage`：
+
+> 当前已索引的静态关系图里没有找到路径。这**不是**"两个仓库之间不存在依赖"的证据。
+
+HTTP 路由召回率实测 0.338，所以这句话不是客套。`coverage` 在**找到和没找到时都会返回**，
+里面有每种关系类型的覆盖等级（package / import = `strong`，http = `partial`）和具体原因。
+
+**遍历上限**由服务端强制，调用方只能调低不能调高：`max_hops` 默认 3 / 上限 5，
+`max_paths` 默认 25 / 上限 200，`max_expansions` 默认 10000 / 上限 50000，
+`timeout_ms` 默认 1500 / 上限 5000。任何一个上限触发都会在 `stats` 里显式说明——
+被截断的答案绝不会伪装成完整答案。返回的是**已探索路径里排序最好的**那些，
+不是遍历顺序里最先撞上的那些。
+
+Agent 工具：`find_cross_repository_paths`（HTTP）/ `workspace_find_cross_repository_paths`
+（MCP）。两者都只转发到 `/v3/workspace/relations/paths`，`src/mcp/` 里没有任何组合逻辑
+（有测试直接扫源码断言这一点）。`debug` / `min_confidence` / `max_expansions` / `timeout_ms`
+**不对 Agent 开放**——能悄悄改变"没有路径"含义的旋钮不该出现在 Agent 面上。
+
+**明确不提供**：影响面分析、变更传播、blast radius、运行时链路追踪、数据流分析、
+LLM 推断或 LLM 排序的路径。解释文本是确定性模板拼的，每个名词都来自真实 manifest /
+import 语句 / 路由节点。
+
+**验收结果**分两层，互不混算：
+
+| 层次 | 数据来源 | 结果 |
+| --- | --- | --- |
+| Authored GT | 34 个仓库、39 条关系、15 个查询的**穷尽式** ground truth（`src/relations/path/__fixtures__/path-system.ts`） | 19/19 路径，P = R = F1 = 1.000，**false semantic upgrade = 0**，4 个 negative composition case 全过 |
+| **Live** | Express 生态 12 个真实仓库、57 条真实关系，284 个查询（所有有序仓库对 × 2/3 跳 + 全部展开 + 类型过滤） | 547/547 路径，P = R = F1 = 1.000，upgrade 0，evidence / granularity / coverage / cycle 问题各 0 |
+
+Live 的 ground truth 是 `phase2c-live-eval.mjs` 里**独立重写的一份**组合规则与遍历——
+和 `src/relations/path/` 不共享任何代码。两份实现在 12 个仓库的所有有序对上完全一致，
+说明它们不太可能以同一种方式出错。
+
+Live 图是无环的（脚本自己测了），所以**环处理是在 authored fixture 上验证的**；live 侧
+只能证明遍历在 `max_hops=99 → 5` 下正常终止、且返回的路径没有一条重复访问同一仓库。
+同理，live 的 12 个仓库里 `http_call` 关系数为 0，所以 `request_flow` 与所有涉及 HTTP 的
+组合规则也只在 authored fixture 与真实 Phase 2B 流水线产出的关系上验证过。
+
+详见 `PHASE_2C_DELIVERY_REPORT.md` 与 `scripts/acceptance/phase2c-live-result.json`。
 
 ### 代码检索服务端配置
 

@@ -163,3 +163,101 @@ same repositories (isolation and cross-tenant probing), unbind/rebuild/re-bind
 depends on (partial failure must not empty the graph).
 
 The last recorded run is checked in as `phase2b-live-result.json`.
+
+## 5. Phase 2C — cross-repository path composition
+
+Two levels, and this time the in-repo one is where the semantics that cannot occur on the
+live dataset are measured.
+
+### In-repo, no deployment needed
+
+```bash
+cd MemoryKnowledge && npx vitest run src/relations/path/
+```
+
+Five files:
+
+- `path-units.test.ts` — the rules that decide what a chain MEANS, one at a time: the
+  semantic lattice, every ordered pair of the composition matrix, the endpoint-compatibility
+  traps (a route label is not a code symbol; two code graphs of one repository do not share
+  a file space), adjacency collapsing, cycles, bounds, confidence, path identity, ranking.
+- `path-acceptance.e2e.test.ts` — 34 repositories, 39 authored relations, 15 scored queries
+  with **exhaustive** per-query ground truth (`__fixtures__/path-system.ts`). Ground truth is
+  per query and complete, so a path that is not expected is a false positive rather than a
+  bonus. It prints path Precision / Recall / F1 overall and per semantic, and asserts
+  **zero false semantic upgrades** — a chain returned with a stronger meaning than it has.
+  Set `PHASE2C_METRICS_OUT=/tmp/p2c-authored.json` to write the numbers out.
+- `path-pipeline.e2e.test.ts` — the same composition over relations the REAL Phase 2B
+  pipeline discovers, by indexing the twelve-repository Phase 2B fixture with the production
+  engine. This is the **only** place real `http_call` edges reach the path layer: the live
+  Hub workspace contains none.
+- `path-performance.e2e.test.ts` — 5 / 10 / 20 / 35 repositories and 50 → 1000 relations,
+  asserting the traversal stays bounded and that hitting a bound is reported rather than
+  silently truncating.
+- `path-api.test.ts` — the HTTP route, the bounds endpoint and the Agent tool, including
+  that the operator-only traversal knobs are not reachable from `tools/call`.
+
+The four negative composition cases are the ones worth reading:
+`package ∘ http` and `http ∘ http` are never a request flow, a static chain is never a
+request flow, and the same-repository bridge (two edges touching two unrelated files of one
+repository) never produces a symbol-level claim.
+
+### Against a running Memory Hub
+
+Reuses the Phase 2B.5 workspace — no new setup, no cloning:
+
+```bash
+TDAI_SERVICE_ID=<instance-id> WS=<ws-id> OTHER_WS=<peer-ws-id> \
+  OUT=/tmp/p2c-eval.json node scripts/acceptance/phase2c-live-eval.mjs
+```
+
+Paths have no external oracle — nobody publishes "the set of two-hop dependency paths in the
+Express ecosystem" — so the oracle is an **independent re-implementation** of the composition
+rules and the traversal, written inside the eval script and sharing no code with
+`src/relations/path/`. It reads only the relation list the API returns, enumerates every
+simple path, and scores the service's answers against it over EVERY ordered repository pair
+at 2 and 3 hops, plus source expansion from every repository, plus type-constrained queries.
+Nothing is sampled.
+
+It also checks, on every answer: the coverage block and its sentence are present; no returned
+path visits a repository twice; no composed path publishes a granularity finer than
+repository; every edge is quotable and its relation re-fetchable by id; the published
+confidence really is `min(edge) × Π(join factors)`; workspace isolation over a repository two
+Workspaces share; and the Agent path through `tools/list` / `tools/call`.
+
+Then the stdio surface, against the real entry point over real JSON-RPC framing:
+
+```bash
+TDAI_SERVICE_ID=<instance-id> WS=<ws-id> FROM=<repo-id> TO=<repo-id> \
+  MCP_ENTRY=$PWD/MemoryKnowledge/dist/mcp/server.mjs OUT=/tmp/p2c-mcp.json \
+  node scripts/acceptance/phase2c-mcp-check.mjs
+```
+
+Phase 2C must consume the relation layer, not perturb it, so the relation regression is
+re-measured against the recorded Phase 2B.5 numbers under the new bundle:
+
+```bash
+TDAI_SERVICE_ID=<instance-id> WS=<ws-id> \
+  BASELINE=scripts/acceptance/phase2b-live-result.json \
+  OUT=/tmp/p2c-regression-p2b.json \
+  node scripts/acceptance/phase2c-relation-regression.mjs
+```
+
+It re-checks relation counts by type, the repository graph, three idempotent rebuilds and
+every `find_cross_repository_relations` filter against the recorded artifact — the parts of
+the Phase 2B.5 run that do not need the twelve repositories re-cloned.
+
+And finally collapse everything into the checked-in artifact:
+
+```bash
+EVAL=/tmp/p2c-eval.json MCP=/tmp/p2c-mcp.json AUTHORED=/tmp/p2c-authored.json \
+  OUT=scripts/acceptance/phase2c-live-result.json \
+  node scripts/acceptance/phase2c-live-result.mjs
+```
+
+Two limits the artifact records rather than hides: the live Express graph is **acyclic**, so
+cycle handling is measured on the authored fixture and the live run only proves termination;
+and the live workspace holds **zero** `http_call` relations, so `request_flow` and every rule
+involving HTTP is measured on the authored fixture and on the real Phase 2B pipeline instead.
+
+The last recorded run is checked in as `phase2c-live-result.json`.

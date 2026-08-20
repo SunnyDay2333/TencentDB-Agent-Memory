@@ -20,6 +20,7 @@
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
+import { writeFileSync } from "node:fs";
 import { Hono } from "hono";
 
 import { createWorkspaceRoutes } from "../../routes/workspace.js";
@@ -216,6 +217,27 @@ describe("Phase 2C acceptance — path metrics", () => {
     console.log(`\n${line("overall", overall)}`);
     for (const [semantic, score] of Object.entries(bySemantic)) console.log(line(semantic, score));
     console.log(`false semantic upgrades: ${overall.falseSemanticUpgrades.length}`);
+
+    // Written out when asked, so the delivery report and the live result artifact quote
+    // a number this test produced rather than one someone typed.
+    if (process.env.PHASE2C_METRICS_OUT) {
+      writeFileSync(
+        process.env.PHASE2C_METRICS_OUT,
+        `${JSON.stringify(
+          {
+            repositories: FIXTURE_REPOSITORIES.length,
+            relations: FIXTURE_RELATIONS.length,
+            queries: GROUND_TRUTH_QUERIES.length,
+            declared_paths: GROUND_TRUTH_QUERIES.reduce((n, q) => n + q.expected.length, 0),
+            overall,
+            by_semantic: bySemantic,
+            negative_cases: NEGATIVE_COMPOSITION_CASES.map((c) => c.name),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    }
 
     // A wrong path is a lie; a missing one is a gap. Both fail, and the upgrade count
     // is asserted separately so a regression there can never be read as ordinary noise.

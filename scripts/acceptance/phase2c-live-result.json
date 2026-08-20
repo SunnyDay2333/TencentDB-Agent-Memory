@@ -1,0 +1,739 @@
+{
+  "timestamp": "2026-08-20T16:08:57.743Z",
+  "commit": "100c9a99f95c3e6458ba7019a199a1a97b4bebac",
+  "phase": "2C",
+  "workspace_id": "ws-h61u4o2u",
+  "knowledge_base_url": "http://127.0.0.1:8424/v3",
+  "workspace_repository_count": 12,
+  "workspace_relation_count": 57,
+  "relations_by_type": {
+    "package_dependency": 26,
+    "import_dependency": 31
+  },
+  "candidate_edge_count": 51,
+  "path_metrics": {
+    "overall": {
+      "tp": 547,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "static_dependency": {
+      "tp": 547,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "request_flow": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0,
+      "note": "NOT MEASURABLE LIVE — this workspace contains zero http_call relations, so no request_flow path can exist. Validated on the authored fixture instead."
+    },
+    "graph_connectivity": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "oracle": "an independent enumeration of every simple path, folded through a second copy of the composition matrix",
+    "queries_run": 284,
+    "paths_returned": 547,
+    "no_path_answers": 210
+  },
+  "authored_metrics": {
+    "repositories": 34,
+    "relations": 39,
+    "scored_queries": 15,
+    "declared_paths": 19,
+    "overall": {
+      "tp": 19,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "static_dependency": {
+      "tp": 16,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "request_flow": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "graph_connectivity": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_semantic_upgrades": 0
+    },
+    "negative_cases": [
+      "package then http is never a request flow",
+      "http then http is never a request flow",
+      "a static chain is never a request flow",
+      "the same-repository bridge is never a request flow"
+    ]
+  },
+  "traversal": {
+    "mean_expanded_edges": 12.137323943661972,
+    "max_expanded_edges": 101,
+    "mean_latency_ms": 0.04225352112676056,
+    "max_latency_ms": 1,
+    "max_hops": 3
+  },
+  "hop_bound": {
+    "requested": 99,
+    "enforced": 5,
+    "longest_returned": 3,
+    "cycles_skipped": 0,
+    "timeout": false,
+    "expansions_truncated": false
+  },
+  "live_graph_has_cycle": false,
+  "cycle_cases": {
+    "live": {
+      "graph_has_cycle": false,
+      "cycles_skipped": 0,
+      "repeated_repository_paths": 0,
+      "note": "the live Express graph is acyclic, so cycle HANDLING is measured on the authored fixture; the live run only confirms termination and that no returned path repeats a repository"
+    },
+    "authored": {
+      "passed": true,
+      "note": "cycle-through, cycle-expansion and hop-bound cases in path-acceptance.e2e.test.ts"
+    }
+  },
+  "negative_cases": {
+    "authored": 4,
+    "live_false_semantic_upgrades": 0,
+    "live_request_flow_paths": 0
+  },
+  "no_path_semantics_correct": true,
+  "no_path_case": {
+    "from": "P2B Live · serve-static",
+    "to": "P2B Live · express",
+    "found": false,
+    "paths": 0,
+    "incomplete_static_graph": true,
+    "no_path_meaning": "No verified path was found in the currently indexed static relation graph. This is not evidence that no dependency exists: the graph is high-precision and deliberately incomplete.",
+    "relation_coverage": {
+      "package_dependency": "strong",
+      "import_dependency": "strong",
+      "http_call": "partial",
+      "rpc_call": "unmeasured",
+      "grpc_call": "unmeasured",
+      "event_relation": "unmeasured",
+      "schema_relation": "unmeasured"
+    },
+    "candidate_edge_count": 51,
+    "expanded_edges": 36
+  },
+  "workspace_isolation_passed": true,
+  "workspace_isolation": {
+    "checks": [
+      {
+        "name": "ws-457vk7qv composes only its own relations for a repository both workspaces hold",
+        "passed": true,
+        "detail": "6 relation ids used, 0 not in ws-457vk7qv, 0 belonging to ws-h61u4o2u"
+      },
+      {
+        "name": "ws-457vk7qv and ws-h61u4o2u answer differently for the same repository",
+        "passed": true,
+        "detail": "ws-457vk7qv: 6 paths / 3 targets; ws-h61u4o2u: 14 paths / 7 targets"
+      },
+      {
+        "name": "an identical chain gets a different path id in ws-457vk7qv than in ws-h61u4o2u",
+        "passed": true,
+        "detail": "0 shared ids"
+      },
+      {
+        "name": "a repository of ws-86dpprsj that ws-h61u4o2u does not hold is refused as an endpoint",
+        "passed": true,
+        "detail": "code=404 repository not in this workspace: repo-bnfx609i"
+      },
+      {
+        "name": "another tenant cannot compose paths in this workspace",
+        "passed": true,
+        "detail": "code=404 workspace not found"
+      },
+      {
+        "name": "a repository of no workspace at all is refused as an endpoint",
+        "passed": true,
+        "detail": "code=404 repository not in this workspace: repo-00000000"
+      }
+    ],
+    "shared_repository_id": "repo-bplo6t8o",
+    "peer_workspace_id": "ws-457vk7qv",
+    "passed": true
+  },
+  "evidence_integrity": {
+    "evidence_problems": 0,
+    "granularity_problems": 0,
+    "coverage_problems": 0,
+    "cycle_problems": 0,
+    "details": {
+      "evidence": [],
+      "evidence_count": 0,
+      "cycles": [],
+      "cycles_count": 0,
+      "granularity": [],
+      "granularity_count": 0,
+      "coverage": [],
+      "coverage_count": 0
+    }
+  },
+  "agent_tools": {
+    "tools_listed": [
+      "list_repositories",
+      "search_code",
+      "code_callers",
+      "code_callees",
+      "find_cross_repository_relations",
+      "find_cross_repository_paths",
+      "search_wikis"
+    ],
+    "path_tool_present": true,
+    "description_disclaims_impact": true,
+    "description_states_incompleteness": true,
+    "calls": {
+      "two hop": {
+        "found": true,
+        "paths": 25,
+        "semantics": [
+          "static_dependency"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "debug_leaked": false
+      },
+      "three hop": {
+        "found": true,
+        "paths": 25,
+        "semantics": [
+          "static_dependency"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "debug_leaked": false
+      },
+      "package only": {
+        "found": true,
+        "paths": 25,
+        "semantics": [
+          "static_dependency"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "debug_leaked": false
+      },
+      "static only": {
+        "found": true,
+        "paths": 25,
+        "semantics": [
+          "static_dependency"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "debug_leaked": false
+      }
+    },
+    "no_debug_leak": true,
+    "scope_ok": true
+  },
+  "mcp": {
+    "passed": true,
+    "tools_listed": 19,
+    "workspace_tools": [
+      "workspace_list_repositories",
+      "workspace_wiki_search",
+      "workspace_code_search",
+      "workspace_code_callers",
+      "workspace_code_callees",
+      "workspace_find_cross_repository_paths",
+      "workspace_find_cross_repository_relations"
+    ],
+    "path_tool_present": true,
+    "path_tool_schema": {
+      "required": [
+        "workspace_id",
+        "from_repository_id"
+      ],
+      "properties": [
+        "workspace_id",
+        "from_repository_id",
+        "to_repository_id",
+        "relation_types",
+        "semantics",
+        "max_hops",
+        "limit"
+      ],
+      "semantics_enum": [
+        "graph_connectivity",
+        "static_dependency",
+        "request_flow"
+      ],
+      "relation_types_enum": [
+        "package_dependency",
+        "import_dependency",
+        "http_call"
+      ],
+      "max_hops_maximum": 5
+    },
+    "description_states_not_implemented": true,
+    "description_disclaims_impact": true,
+    "description_states_incompleteness": true,
+    "scope_ok": true,
+    "no_debug_leak": true,
+    "every_call_carries_coverage": true,
+    "calls": {
+      "reach the far end": {
+        "isError": false,
+        "found": true,
+        "paths": 16,
+        "hops": [
+          1,
+          2,
+          3
+        ],
+        "semantics": [
+          "static_dependency"
+        ],
+        "granularities": [
+          "repository",
+          "file"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "no_path_meaning_present": true,
+        "evidence_on_every_edge": true,
+        "debug_leaked": false
+      },
+      "expansion": {
+        "isError": false,
+        "found": true,
+        "paths": 25,
+        "hops": [
+          1,
+          2
+        ],
+        "semantics": [
+          "static_dependency"
+        ],
+        "granularities": [
+          "repository"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "no_path_meaning_present": true,
+        "evidence_on_every_edge": true,
+        "debug_leaked": false
+      },
+      "package only": {
+        "isError": false,
+        "found": true,
+        "paths": 25,
+        "hops": [
+          1,
+          2
+        ],
+        "semantics": [
+          "static_dependency"
+        ],
+        "granularities": [
+          "repository"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "no_path_meaning_present": true,
+        "evidence_on_every_edge": true,
+        "debug_leaked": false
+      },
+      "static only": {
+        "isError": false,
+        "found": true,
+        "paths": 25,
+        "hops": [
+          1,
+          2
+        ],
+        "semantics": [
+          "static_dependency"
+        ],
+        "granularities": [
+          "repository"
+        ],
+        "scopes": [
+          "workspace"
+        ],
+        "incomplete_static_graph": true,
+        "no_path_meaning_present": true,
+        "evidence_on_every_edge": true,
+        "debug_leaked": false
+      },
+      "reverse direction (expected empty)": {
+        "isError": false,
+        "found": false,
+        "paths": 0,
+        "incomplete_static_graph": true,
+        "no_path_meaning_present": true
+      }
+    }
+  },
+  "hop_examples": {
+    "2_hop": {
+      "from": "P2B Live · express",
+      "to": "P2B Live · send",
+      "path_id": "wpath-1feb583d951b59de",
+      "hops": 2,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "repository_granularity",
+        "join_repository_level_only",
+        "package_version_not_verified"
+      ],
+      "joins": [
+        {
+          "rule": "static∘static",
+          "link_strength": "repository",
+          "link_reason": "the join is repository-level at repo-8mu9efyy: the package_dependency edge arriving names no file and the package_dependency edge leaving names no file",
+          "factor": 1
+        }
+      ],
+      "edges": [
+        {
+          "relation_id": "rel-d66fb93c01926300",
+          "type": "package_dependency",
+          "parallel_relations": 1,
+          "evidence": [
+            {
+              "kind": "package_manifest_dependency",
+              "file": "package.json",
+              "line": 60,
+              "snippet": "\"serve-static\": \"~1.16.2\","
+            },
+            {
+              "kind": "package_manifest_name",
+              "file": "package.json",
+              "line": 2,
+              "snippet": "\"name\": \"serve-static\","
+            }
+          ]
+        },
+        {
+          "relation_id": "rel-dba3ef9bd1da50e4",
+          "type": "package_dependency",
+          "parallel_relations": 1,
+          "evidence": [
+            {
+              "kind": "package_manifest_dependency",
+              "file": "package.json",
+              "line": 16,
+              "snippet": "\"send\": \"^1.2.0\""
+            },
+            {
+              "kind": "package_manifest_name",
+              "file": "package.json",
+              "line": 2,
+              "snippet": "\"name\": \"send\","
+            }
+          ]
+        }
+      ],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"serve-static\" that P2B Live · serve-static publishes.",
+        "P2B Live · serve-static declares a dependency on the package \"send\" that P2B Live · send publishes.",
+        "Therefore P2B Live · express and P2B Live · send are connected by a 2-hop static dependency path, at repository granularity — this does not say which symbol of P2B Live · send is reached."
+      ]
+    },
+    "3_hop": {
+      "from": "P2B Live · express",
+      "to": "P2B Live · encodeurl",
+      "path_id": "wpath-99ac5428e23530d8",
+      "hops": 3,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "repository_granularity",
+        "join_repository_level_only",
+        "package_version_not_verified"
+      ],
+      "joins": [
+        {
+          "rule": "static∘static",
+          "link_strength": "repository",
+          "link_reason": "the join is repository-level at repo-8mu9efyy: the package_dependency edge arriving names no file and the package_dependency edge leaving names no file",
+          "factor": 1
+        },
+        {
+          "rule": "static∘static",
+          "link_strength": "repository",
+          "link_reason": "the join is repository-level at repo-bplo6t8o: the package_dependency edge arriving names no file and the package_dependency edge leaving names no file",
+          "factor": 1
+        }
+      ],
+      "edges": [
+        {
+          "relation_id": "rel-d66fb93c01926300",
+          "type": "package_dependency",
+          "parallel_relations": 1,
+          "evidence": [
+            {
+              "kind": "package_manifest_dependency",
+              "file": "package.json",
+              "line": 60,
+              "snippet": "\"serve-static\": \"~1.16.2\","
+            },
+            {
+              "kind": "package_manifest_name",
+              "file": "package.json",
+              "line": 2,
+              "snippet": "\"name\": \"serve-static\","
+            }
+          ]
+        },
+        {
+          "relation_id": "rel-dba3ef9bd1da50e4",
+          "type": "package_dependency",
+          "parallel_relations": 1,
+          "evidence": [
+            {
+              "kind": "package_manifest_dependency",
+              "file": "package.json",
+              "line": 16,
+              "snippet": "\"send\": \"^1.2.0\""
+            },
+            {
+              "kind": "package_manifest_name",
+              "file": "package.json",
+              "line": 2,
+              "snippet": "\"name\": \"send\","
+            }
+          ]
+        },
+        {
+          "relation_id": "rel-897e9dc9ece0c80f",
+          "type": "package_dependency",
+          "parallel_relations": 1,
+          "evidence": [
+            {
+              "kind": "package_manifest_dependency",
+              "file": "package.json",
+              "line": 24,
+              "snippet": "\"encodeurl\": \"^2.0.0\","
+            },
+            {
+              "kind": "package_manifest_name",
+              "file": "package.json",
+              "line": 2,
+              "snippet": "\"name\": \"encodeurl\","
+            }
+          ]
+        }
+      ],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"serve-static\" that P2B Live · serve-static publishes.",
+        "P2B Live · serve-static declares a dependency on the package \"send\" that P2B Live · send publishes.",
+        "P2B Live · send declares a dependency on the package \"encodeurl\" that P2B Live · encodeurl publishes.",
+        "Therefore P2B Live · express and P2B Live · encodeurl are connected by a 3-hop static dependency path, at repository granularity — this does not say which symbol of P2B Live · encodeurl is reached."
+      ]
+    }
+  },
+  "sample_paths": [
+    {
+      "path_id": "wpath-113e828dada49412",
+      "from": "P2B Live · express",
+      "to": "P2B Live · encodeurl",
+      "hops": 1,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "package_version_not_verified"
+      ],
+      "joins": [],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"encodeurl\" that P2B Live · encodeurl publishes.",
+        "Therefore P2B Live · express has a static dependency on P2B Live · encodeurl."
+      ],
+      "evidence_count": 2
+    },
+    {
+      "path_id": "wpath-20440ee4b0eb03e0",
+      "from": "P2B Live · express",
+      "to": "P2B Live · fresh",
+      "hops": 1,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "package_version_not_verified"
+      ],
+      "joins": [],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"fresh\" that P2B Live · fresh publishes.",
+        "Therefore P2B Live · express has a static dependency on P2B Live · fresh."
+      ],
+      "evidence_count": 2
+    },
+    {
+      "path_id": "wpath-36a983e5b625d7a5",
+      "from": "P2B Live · express",
+      "to": "P2B Live · http-errors",
+      "hops": 1,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "package_version_not_verified"
+      ],
+      "joins": [],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"http-errors\" that P2B Live · http-errors publishes.",
+        "Therefore P2B Live · express has a static dependency on P2B Live · http-errors."
+      ],
+      "evidence_count": 2
+    },
+    {
+      "path_id": "wpath-50964ae5574c8b83",
+      "from": "P2B Live · express",
+      "to": "P2B Live · finalhandler",
+      "hops": 1,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "package_version_not_verified"
+      ],
+      "joins": [],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"finalhandler\" that P2B Live · finalhandler publishes.",
+        "Therefore P2B Live · express has a static dependency on P2B Live · finalhandler."
+      ],
+      "evidence_count": 2
+    },
+    {
+      "path_id": "wpath-5370117a8a82ca5b",
+      "from": "P2B Live · express",
+      "to": "P2B Live · parseurl",
+      "hops": 1,
+      "semantic": "static_dependency",
+      "granularity": "repository",
+      "confidence": 1,
+      "confidence_basis": {
+        "minEdgeConfidence": 1,
+        "compositionFactor": 1,
+        "formula": "min(edge confidences) 1 x composition 1 = 1"
+      },
+      "warnings": [
+        "package_version_not_verified"
+      ],
+      "joins": [],
+      "explanation": [
+        "P2B Live · express declares a dependency on the package \"parseurl\" that P2B Live · parseurl publishes.",
+        "Therefore P2B Live · express has a static dependency on P2B Live · parseurl."
+      ],
+      "evidence_count": 2
+    }
+  ],
+  "regression": {
+    "phase_2b_live": {
+      "passed": true,
+      "checks_passed": 18,
+      "checks_total": 18,
+      "rebuild_latencies_ms": [
+        95,
+        32,
+        26
+      ]
+    },
+    "phase_2a_live": {
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_hit_rate": 1,
+      "routing_fallback_rate": 0.08333333333333333,
+      "partial_failure_rate": 0
+    },
+    "phase_1_live": {
+      "repository_recall_at_1": 0.8333333333333334,
+      "repository_recall_at_3": 1,
+      "evidence_from_expected_repository_rate": 1,
+      "routing_fallback_rate": 0,
+      "partial_failure_rate": 0,
+      "llm_rerank_rate": 1
+    }
+  }
+}

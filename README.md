@@ -139,8 +139,22 @@ Existing information → Reusable memory assets → Fewer turns → Less rework 
   `parse`, or both serve `GET /users/:id`, produce no edge at all. Both module spellings are
   read (`import x from "pkg"` and `var x = require('pkg')`), and a router mounted at
   `app.use("/api", router)` is indexed at the path the service really serves. Where the served
-  path cannot be read, the endpoint is left out rather than claimed. There is **no
-  cross-repository call graph, no multi-hop traversal and no impact analysis**.
+  path cannot be read, the endpoint is left out rather than claimed.
+
+  Those verified edges can then be **composed into paths**, under an explicit rule for
+  every ordered pair of relation types — never on connectivity alone. Each path states one
+  of three meanings and the difference is load-bearing: `static_dependency` (every hop is a
+  build-time or source-level reference, so the static closure reaches the far end — at
+  repository granularity), `request_flow` (a single verified HTTP call site, which issues
+  that request when it executes), or `graph_connectivity` (the edges connect and nothing
+  stronger is claimed — a package dependency followed by an HTTP call crosses from build
+  time to runtime and composes into neither). Multi-hop `request_flow` is **not
+  implemented**: chaining two HTTP calls would need the first route's handler to reach the
+  second call site, an intra-repository control-flow fact no relation records. Every path
+  carries each hop's evidence and every answer carries a coverage block, because the graph
+  is high-precision and deliberately incomplete — **no path found is not evidence that no
+  dependency exists**. There is still **no cross-repository call graph and no impact
+  analysis**.
   See [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区).
 
 > Wiki keeps Agents from reading every file list before getting to work. CodeGraph doesn't just tell them "the code is here" — it tells them "changing this might affect those."
