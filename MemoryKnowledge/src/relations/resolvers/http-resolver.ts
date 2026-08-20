@@ -262,7 +262,11 @@ export class HttpRelationResolver implements CrossRepositoryRelationResolver {
       repositoryId: route.repositoryId,
       codeGraphId: route.codeGraphId,
       symbol: route.label,
-      qualifiedName: `${route.method} ${route.rawPath}`,
+      // The endpoint as SERVED, not as declared. A handler written `/users/:id` inside a
+      // router mounted at `/api` is reached at `/api/users/:id`, and that is the thing
+      // the caller actually talked to; `rawPath` stays on the evidence for a reader
+      // opening the handler file.
+      qualifiedName: `${route.method} ${route.servedPath}`,
       file: route.file,
       ...(route.line !== undefined ? { line: route.line } : {}),
     };
@@ -309,7 +313,9 @@ export class HttpRelationResolver implements CrossRepositoryRelationResolver {
       {
         type: "http_route_definition",
         weight: WEIGHTS.httpRouteDefinition,
-        description: `the target serves ${input.route.method} ${input.route.rawPath}`,
+        description: input.route.mountPrefix
+          ? `the target serves ${input.route.method} ${input.route.servedPath} (${input.route.rawPath} mounted at ${input.route.mountPrefix})`
+          : `the target serves ${input.route.method} ${input.route.servedPath}`,
       },
       {
         type: "service_target_identified",
@@ -377,9 +383,23 @@ export class HttpRelationResolver implements CrossRepositoryRelationResolver {
         metadata: {
           method: route.method,
           raw_path: route.rawPath,
+          served_path: route.servedPath,
+          ...(route.mountPrefix ? { mount_prefix: route.mountPrefix } : {}),
           normalized_path: route.normalizedPath,
         },
       },
+      // One evidence entry per `app.use(…)` that produced the prefix, so a composed path
+      // is as checkable as a declared one: outermost mount first, each with its own file
+      // and line.
+      ...route.mountChain.map((mount) => ({
+        kind: "http_route_mount",
+        repositoryId: route.repositoryId,
+        codeGraphId: route.codeGraphId,
+        file: mount.file,
+        ...(mount.line !== undefined ? { line: mount.line } : {}),
+        snippet: mount.snippet,
+        metadata: { mount_prefix: mount.prefix, mounted_route: `${route.method} ${route.rawPath}` },
+      })),
     ];
   }
 

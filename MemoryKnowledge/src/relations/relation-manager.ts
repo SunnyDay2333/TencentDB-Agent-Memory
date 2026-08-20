@@ -69,6 +69,11 @@ export interface RelationRebuildStats {
   manifest_count: number;
   exported_symbol_count: number;
   route_count: number;
+  /** `app.use("/prefix", …)` statements seen, and how many named a router we could follow. */
+  route_mount_count: number;
+  route_mount_resolved_count: number;
+  /** Routes whose served path differs from the path their handler declares. */
+  route_prefixed_count: number;
   http_client_call_count: number;
   scanned_file_count: number;
   /** True when an index hit a cap, so a missing relation can be explained. */
@@ -324,6 +329,9 @@ export class CrossRepositoryRelationManager {
           manifest_count: packageIndex.manifestCount,
           exported_symbol_count: symbolIndex.totalSymbols,
           route_count: routeIndex.totalRoutes,
+          route_mount_count: routeIndex.mountCount,
+          route_mount_resolved_count: routeIndex.mountResolvedCount,
+          route_prefixed_count: routeIndex.prefixedRouteCount,
           http_client_call_count: clientIndex.totalCalls,
           scanned_file_count: clientIndex.filesScanned,
           index_truncated: symbolIndex.truncated || clientIndex.truncated,
