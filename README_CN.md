@@ -129,7 +129,12 @@ $EDITOR .env       # 填入两组 LLM 参数（memory 组 + proxy 组）
 - **Workspace** 把一个团队的多个 Repository（及其 Wiki / CodeGraph）组织成一个可以整体提问的知识范围。
   Agent 拿到的是一个 Workspace 资产，而不是十几个分散的 Wiki：它只问一次，服务端自动判断这个问题
   该去哪几个仓库查、只检索那几个仓库的 Wiki，再把候选证据统一重排，返回带仓库出处、可回读原页的证据。
-  当前阶段 Workspace 只做**文档**的跨仓库检索；Repository 已经可以绑定 CodeGraph，但**跨仓库的代码推理尚未提供**。
+  同一套路由也用于跨仓库的**代码符号**检索：在每个仓库自己的图内解析后汇总，**不会**被拼成一条跨仓调用链。
+
+  在此之上，Workspace 还能发现**有真实源码证据支撑的跨仓库静态关系**，当前支持三类：
+  `package_dependency`、`import_dependency`、`http_call`。每条边都带两端的文件、行号和逐字片段。
+  同名符号、相同路由路径、LLM 的判断**都不能**成边——两个仓库都导出 `parse`、或都提供
+  `GET /users/:id`，输出的是**零条**关系。**不提供**跨仓调用图、多跳链路推理或影响面分析。
   详见 [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区)。
 
 > Wiki 不让 Agent 先读完所有文件目录再开工。CodeGraph 不只告诉它“代码在这”，还告诉它“改了可能影响哪”。

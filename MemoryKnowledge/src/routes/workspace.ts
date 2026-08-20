@@ -4,7 +4,12 @@
  * Workspace (5): create / get / list / update / delete
  * Repository    (5): repository/create / get / list / update / delete
  * Bindings   (4): repository/bind / repository/unbind / asset/bind / asset/unbind
- * Query      (1): wiki/search — one call across every wiki in the workspace
+ * Query      (4): wiki/search + code/search / code/callers / code/callees
+ * Relations  (3): relations/rebuild / relations/search / relations/graph
+ *
+ * The relation endpoints are the only place this service states a fact that CROSSES a
+ * repository boundary. Everything else — including code/callers and code/callees — is
+ * resolved inside one repository and says so via `metadata.scope = "repository"`.
  *
  * All POST, unified ApiResponseEnvelope, mounted under `/v3/workspace`
  * (the `/v3` prefix is applied once at server.ts, routes stay prefix-free).
@@ -37,6 +42,12 @@ import {
   isWikiId,
   isCodeGraphId,
 } from "../store/index.js";
+import type {
+  CrossRepositoryRelationManager,
+  WorkspaceRelationSearchService,
+  CrossRepositoryRelationType,
+} from "../relations/index.js";
+import { isCrossRepositoryRelationType, PHASE_2B_RELATION_TYPES } from "../relations/index.js";
 import {
   extractIdFields,
   isValidIdSegment,
@@ -60,6 +71,13 @@ export interface WorkspaceRouteDeps {
    * code endpoints answer 503 rather than pretending the capability exists.
    */
   workspaceCodeSearch?: WorkspaceCodeSearchService;
+  /**
+   * Optional so management routes can be mounted without the relation layer. When
+   * absent the relation endpoints answer 503 rather than pretending the capability
+   * exists — the same rule the code endpoints follow.
+   */
+  relationManager?: CrossRepositoryRelationManager;
+  relationSearch?: WorkspaceRelationSearchService;
   /**
    * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
    * Persisted as the Workspace's `service_url` on create so the control plane can
@@ -167,6 +185,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     workspaceRetriever,
     repositoryProfileService,
     workspaceCodeSearch,
+    relationManager,
+    relationSearch,
     publicBaseUrl,
   } = deps;
 
@@ -325,6 +345,151 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
   app.post("/code/search", async (c) => handleCodeSearch(c, "search"));
   app.post("/code/callers", async (c) => handleCodeSearch(c, "callers"));
   app.post("/code/callees", async (c) => handleCodeSearch(c, "callees"));
+
+  // ═══════════════ Cross-repository relations (Phase 2B) ═══════════════
+
+  /**
+   * Shared front half of the three relation endpoints: tenant header, workspace id and
+   * the optional relation-type filter. Kept together so a caller gets the same error
+   * for the same mistake whichever endpoint they hit.
+   */
+  const readRelationRequest = async (
+    c: Context,
+  ): Promise<
+    | { ok: true; serviceId: string; workspaceId: string; body: Record<string, unknown>; relationTypes?: CrossRepositoryRelationType[] }
+    | { ok: false; response: Response }
+  > => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) {
+      return { ok: false, response: c.json(wrapError(400, "x-tdai-service-id header is required"), 400) };
+    }
+    const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+
+    const workspaceId = body.workspace_id;
+    if (!isValidIdSegment(workspaceId)) {
+      return { ok: false, response: c.json(wrapError(400, "workspace_id is required"), 400) };
+    }
+    if (!isWorkspaceId(workspaceId)) {
+      return { ok: false, response: badPrefix("workspace_id", "ws-") };
+    }
+
+    let relationTypes: CrossRepositoryRelationType[] | undefined;
+    const raw = body.relation_types ?? (body.relation_type !== undefined ? [body.relation_type] : undefined);
+    if (raw !== undefined) {
+      if (!Array.isArray(raw)) {
+        return { ok: false, response: c.json(wrapError(400, "relation_types must be string[]"), 400) };
+      }
+      const invalid = raw.filter((v) => !isCrossRepositoryRelationType(v));
+      if (invalid.length > 0) {
+        return {
+          ok: false,
+          response: c.json(
+            wrapError(
+              400,
+              `unknown relation type: ${invalid.join(", ")}. Supported: ${PHASE_2B_RELATION_TYPES.join(", ")}`,
+            ),
+            400,
+          ),
+        };
+      }
+      relationTypes = raw as CrossRepositoryRelationType[];
+    }
+
+    return { ok: true, serviceId, workspaceId, body, ...(relationTypes ? { relationTypes } : {}) };
+  };
+
+  /**
+   * Rebuild a Workspace's verified relations.
+   *
+   * Explicit rather than automatic, on purpose. Wiring this into CodeGraph sync would
+   * couple the engine's lifecycle to the Workspace relation layer, and a rebuild is
+   * expensive enough that it should not fire on every incremental index. Repeating the
+   * call is safe: relation ids are deterministic, so a rebuild upserts.
+   *
+   * A repository whose graph could not be read is reported in `failures`, `stats.partial`
+   * goes true, and its existing relations are left alone — one unreadable index never
+   * empties a Workspace's graph.
+   */
+  app.post("/relations/rebuild", async (c) => {
+    if (!relationManager) {
+      return c.json(wrapError(503, "cross-repository relation discovery is not available"), 503);
+    }
+    const parsed = await readRelationRequest(c);
+    if (!parsed.ok) return parsed.response;
+
+    const outcome = await relationManager.rebuild({
+      serviceId: parsed.serviceId,
+      workspaceId: parsed.workspaceId,
+      ...(parsed.relationTypes ? { relationTypes: parsed.relationTypes } : {}),
+      ...(parsed.body.skip_stale === true ? { skipStale: true } : {}),
+    });
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    return c.json(wrapOk(outcome.response));
+  });
+
+  /**
+   * List / filter verified relations.
+   *
+   * Returns only `verified` rows unless `include_stale` is set, which is an operator
+   * affordance: an Agent must never be handed a relation whose evidence has gone.
+   */
+  app.post("/relations/search", async (c) => {
+    if (!relationSearch) {
+      return c.json(wrapError(503, "cross-repository relation search is not available"), 503);
+    }
+    const parsed = await readRelationRequest(c);
+    if (!parsed.ok) return parsed.response;
+    const { body } = parsed;
+
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (query.length > QUERY_MAX) return c.json(wrapError(400, `query exceeds ${QUERY_MAX} chars`), 400);
+    const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
+    if (symbol.length > SYMBOL_MAX) return c.json(wrapError(400, `symbol exceeds ${SYMBOL_MAX} chars`), 400);
+
+    const repositoryId = body.repository_id;
+    if (repositoryId !== undefined) {
+      if (typeof repositoryId !== "string" || !isValidIdSegment(repositoryId)) {
+        return c.json(wrapError(400, "repository_id must be a string"), 400);
+      }
+      if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+    }
+
+    const outcome = relationSearch.search({
+      serviceId: parsed.serviceId,
+      workspaceId: parsed.workspaceId,
+      ...(query ? { query } : {}),
+      ...(symbol ? { symbol } : {}),
+      ...(typeof repositoryId === "string" ? { repositoryId } : {}),
+      ...(parsed.relationTypes ? { relationTypes: parsed.relationTypes } : {}),
+      ...(typeof body.min_confidence === "number" ? { minConfidence: body.min_confidence } : {}),
+      ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
+      ...(typeof body.offset === "number" ? { offset: body.offset } : {}),
+      ...(body.include_stale === true ? { includeStale: true } : {}),
+    });
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    return c.json(wrapOk(outcome.response));
+  });
+
+  /**
+   * Repository-level overview of the crossing edges.
+   *
+   * Only edges that cross a repository boundary are here — per-repository call graphs
+   * stay in their own CodeGraph and are reached through `code_callers` / `code_callees`.
+   */
+  app.post("/relations/graph", async (c) => {
+    if (!relationSearch) {
+      return c.json(wrapError(503, "cross-repository relation search is not available"), 503);
+    }
+    const parsed = await readRelationRequest(c);
+    if (!parsed.ok) return parsed.response;
+
+    const outcome = relationSearch.graph({
+      serviceId: parsed.serviceId,
+      workspaceId: parsed.workspaceId,
+    });
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    return c.json(wrapOk({ workspace: outcome.workspace, graph: outcome.graph }));
+  });
 
   // ═══════════════════ Workspace ═══════════════════
 

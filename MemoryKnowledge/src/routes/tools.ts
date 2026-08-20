@@ -17,6 +17,8 @@ import { Hono } from "hono";
 import type { WikiService, CodeGraphService, WorkspaceService } from "../store/index.js";
 import type { WorkspaceRetriever, WorkspaceCodeSearchService, CodeRetrievalOperation } from "../retrieval/index.js";
 import type { CodeGraphInstancePool } from "../module.js";
+import type { WorkspaceRelationSearchService, CrossRepositoryRelationType } from "../relations/index.js";
+import { isCrossRepositoryRelationType, PHASE_2B_RELATION_TYPES } from "../relations/index.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
 import { wrapOk, wrapError, isValidIdSegment, toWorkspaceRepositoryDetail } from "../api-helpers.js";
@@ -32,6 +34,8 @@ export interface ToolsRouteDeps {
   workspaceRetriever?: WorkspaceRetriever;
   /** Optional: code tools only appear when code retrieval is wired. */
   workspaceCodeSearch?: WorkspaceCodeSearchService;
+  /** Optional: the relation tool only appears when relation discovery is wired. */
+  relationSearch?: WorkspaceRelationSearchService;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -185,7 +189,7 @@ const CODE_GRAPH_TOOLS: HttpToolDef[] = [
 ];
 
 /**
- * Workspace tools (5) — read-only, cross-repository.
+ * Workspace tools (6) — read-only, cross-repository.
  *
  * Wiki and code stay separate tools on purpose. They answer different intents, produce
  * different candidate shapes and rank differently; collapsing them into one
@@ -249,6 +253,31 @@ const WORKSPACE_TOOLS: HttpToolDef[] = [
     },
   },
   {
+    name: "find_cross_repository_relations",
+    description:
+      "【跨仓库关系】返回该 Workspace 中**已用真实源码证据验证过**的跨仓库依赖关系，" +
+      "当前支持三类：package_dependency（A 的 package.json 声明依赖 B 发布的包）、" +
+      "import_dependency（A 的某个源文件 import 了 B 发布的包，能唯一定位时还会给出 B 中的导出符号）、" +
+      "http_call（A 的客户端调用命中 B 提供的 HTTP 路由，且调用点能独立指明被调方）。" +
+      "每条关系都带 source/target 的 repository、文件、行号和可核对的源码片段，metadata.scope 恒为 \"workspace\"。" +
+      "与 code_callers / code_callees 的区别：那两个是**单仓库内部**的调用关系（scope=\"repository\"），" +
+      "本工具返回的才是真正跨越仓库边界的边。" +
+      "注意：本工具**不提供**跨仓库多跳调用链、影响面分析，也不会仅凭同名符号或同路径推断关系；" +
+      "证据不足时宁可不返回。关系由服务端离线构建，若结果为空说明尚未构建或确实没有可验证的跨仓依赖。",
+    params: {
+      query: { type: "string", required: false, description: "可选：按仓库名 / 符号 / 文件 / 证据文本过滤（所有词都要命中）" },
+      repository_id: { type: "string", required: false, description: "可选：只看与该 Repository 相关的关系（作为起点或终点均可）" },
+      symbol: { type: "string", required: false, description: "可选：精确匹配任一端的符号名，如 \"verifyToken\"" },
+      relation_type: {
+        type: "string",
+        required: false,
+        enum: ["package_dependency", "import_dependency", "http_call"],
+        description: "可选：只看某一类关系",
+      },
+      limit: { type: "integer", required: false, default: 50, description: "返回条数上限" },
+    },
+  },
+  {
     name: "search_wikis",
     description:
       "【跨仓库首选】一次调用检索该 Workspace 的仓库文档。服务端会自动完成：" +
@@ -275,6 +304,8 @@ const CODE_GRAPH_TOOL_NAMES = new Set(CODE_GRAPH_TOOLS.map((t) => t.name));
 const WORKSPACE_TOOL_NAMES = new Set(WORKSPACE_TOOLS.map((t) => t.name));
 /** The code subset — gated on code retrieval actually being wired. */
 const CODE_TOOL_NAMES = new Set(["search_code", "code_callers", "code_callees"]);
+/** The relation subset — gated on relation discovery actually being wired. */
+const RELATION_TOOL_NAMES = new Set(["find_cross_repository_relations"]);
 /** Agent tool name → the code operation it runs. */
 const CODE_TOOL_OPERATION: Record<string, CodeRetrievalOperation> = {
   search_code: "search",
@@ -288,7 +319,10 @@ const CODE_TOOL_OPERATION: Record<string, CodeRetrievalOperation> = {
 
 export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
   const app = new Hono();
-  const { wikiService, wikiMgr, cgService, instancePool, workspaceService, workspaceRetriever, workspaceCodeSearch } = deps;
+  const {
+    wikiService, wikiMgr, cgService, instancePool,
+    workspaceService, workspaceRetriever, workspaceCodeSearch, relationSearch,
+  } = deps;
 
   // ── POST /tools/list ──
 
@@ -316,9 +350,11 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
       type = "workspace";
       // Never advertise a capability this deployment cannot serve: without code search
       // wired, the code tools would 503 on first use.
-      tools = workspaceCodeSearch
-        ? WORKSPACE_TOOLS
-        : WORKSPACE_TOOLS.filter((t) => !CODE_TOOL_NAMES.has(t.name));
+      tools = WORKSPACE_TOOLS.filter(
+        (t) =>
+          (workspaceCodeSearch || !CODE_TOOL_NAMES.has(t.name)) &&
+          (relationSearch || !RELATION_TOOL_NAMES.has(t.name)),
+      );
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "knowledge resource not found"), 404);
       name = row.name;
@@ -394,6 +430,13 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
 
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "workspace not found"), 404);
+
+      if (RELATION_TOOL_NAMES.has(toolName)) {
+        if (!relationSearch) {
+          return c.json(wrapError(503, "cross-repository relation search is not available"), 503);
+        }
+        return executeWorkspaceRelationTool(serviceId, knowledgeId, toolParams, relationSearch);
+      }
 
       if (CODE_TOOL_NAMES.has(toolName)) {
         if (!workspaceCodeSearch) {
@@ -661,6 +704,63 @@ async function executeWorkspaceCodeTool(
     );
   }
   // Structured evidence with explicit provenance — the Agent reasons, not this service.
+  return Response.json(wrapOk(outcome.response));
+}
+
+/**
+ * Workspace RELATION tool execution (read-only, cross-repository).
+ *
+ * Reads only. This tool cannot trigger a rebuild: discovery is expensive and is a
+ * control-plane operation, exactly like create/bind. An Agent reads the relation graph;
+ * it does not get to rebuild it.
+ *
+ * `include_stale` is also NOT forwarded — a stale relation is one whose evidence has
+ * disappeared, and handing that to an Agent as an answer would be the one thing this
+ * whole layer exists to prevent.
+ */
+async function executeWorkspaceRelationTool(
+  serviceId: string,
+  workspaceId: string,
+  params: Record<string, unknown>,
+  relationSearch: WorkspaceRelationSearchService,
+): Promise<Response> {
+  const query = typeof params.query === "string" ? params.query.trim() : "";
+  const symbol = typeof params.symbol === "string" ? params.symbol.trim() : "";
+
+  const repositoryId = params.repository_id;
+  if (repositoryId !== undefined) {
+    if (typeof repositoryId !== "string" || !isWorkspaceRepositoryId(repositoryId)) {
+      return Response.json(wrapError(400, "repository_id must be a repo- id"), { status: 400 });
+    }
+  }
+
+  let relationTypes: CrossRepositoryRelationType[] | undefined;
+  if (params.relation_type !== undefined) {
+    if (!isCrossRepositoryRelationType(params.relation_type)) {
+      return Response.json(
+        wrapError(
+          400,
+          `unknown relation_type. Supported: ${PHASE_2B_RELATION_TYPES.join(", ")}`,
+        ),
+        { status: 400 },
+      );
+    }
+    relationTypes = [params.relation_type];
+  }
+
+  const outcome = relationSearch.search({
+    serviceId,
+    workspaceId,
+    ...(query ? { query } : {}),
+    ...(symbol ? { symbol } : {}),
+    ...(typeof repositoryId === "string" ? { repositoryId } : {}),
+    ...(relationTypes ? { relationTypes } : {}),
+    limit: typeof params.limit === "number" ? params.limit : undefined,
+  });
+
+  if (outcome.kind === "workspace_not_found") {
+    return Response.json(wrapError(404, "workspace not found"), { status: 404 });
+  }
   return Response.json(wrapOk(outcome.response));
 }
 

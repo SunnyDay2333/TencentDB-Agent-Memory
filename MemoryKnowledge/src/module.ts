@@ -47,6 +47,12 @@ import { getGlobalLlmConcurrency } from "./config.js";
 import { buildProgressFn } from "./callback.js";
 import { AutoSyncScheduler, resolveAutoSyncConfig, type AutoSyncConfig } from "./store/auto-sync-scheduler.js";
 
+import {
+  CrossRepositoryRelationManager,
+  SqliteWorkspaceRelationStore,
+  WorkspaceRelationSearchService,
+} from "./relations/index.js";
+
 const log = createLogger("knowledge-module");
 
 /** 进程级全局 LLM 并发信号量（跨所有 wiki 的 extract + merge）。 */
@@ -87,6 +93,10 @@ export interface KnowledgeModule {
   workspaceRetriever: WorkspaceRetriever;
   /** Routed cross-repository CODE search over a Workspace's bound CodeGraphs. */
   workspaceCodeSearch: WorkspaceCodeSearchService;
+  /** Discovers and persists VERIFIED cross-repository relations for a Workspace. */
+  relationManager: CrossRepositoryRelationManager;
+  /** Read side of the relation layer: list / filter / graph view. */
+  relationSearch: WorkspaceRelationSearchService;
   /** Repository routing profiles — the only writer of the profile / FTS tables. */
   repositoryProfileService: RepositoryProfileService;
   /** Resolved retrieval configuration (exposed so admin routes can report it). */
@@ -361,6 +371,36 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     rerankerFor,
   });
 
+  /**
+   * Cross-repository relations (Phase 2B).
+   *
+   * Shares the instance-pool loader with code search — a graph opened for a search is
+   * reused by a rebuild and vice versa — and nothing else. The relation layer has its
+   * own store and never writes through `workspaceStore` or a per-repository CodeGraph.
+   */
+  const relationCodeGraphLoader = createInstancePoolLoader({
+    dirFor: (serviceId, teamId, codeGraphId) => cgService.dirFor(serviceId, teamId, codeGraphId),
+    get: (codeGraphId) => instancePool.get(codeGraphId),
+    ...(instancePool.loadIfMissing
+      ? { loadIfMissing: (id: string, dir: string) => instancePool.loadIfMissing!(id, dir) }
+      : {}),
+  });
+  const relationStore = new SqliteWorkspaceRelationStore(
+    db,
+    (serviceId, workspaceId) =>
+      workspaceService.getWorkspace(serviceId, workspaceId)?.team_id ?? null,
+  );
+  const relationManager = new CrossRepositoryRelationManager({
+    workspaceService,
+    assetStore: store,
+    relationStore,
+    loadCodeGraph: relationCodeGraphLoader,
+  });
+  const relationSearch = new WorkspaceRelationSearchService({
+    workspaceService,
+    relationStore,
+  });
+
   // Restart recovery: mark interrupted tasks as failed
   const interrupted = store.markInterruptedAsFailed();
   if (interrupted > 0) {
@@ -448,6 +488,8 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceService,
     workspaceRetriever,
     workspaceCodeSearch,
+    relationManager,
+    relationSearch,
     repositoryProfileService,
     retrievalConfig,
     instancePool,

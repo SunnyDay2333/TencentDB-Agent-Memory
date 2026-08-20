@@ -1403,6 +1403,140 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /workspace/relations/rebuild:
+    post:
+      tags: [Workspace]
+      summary: Rebuild a workspace's verified cross-repository relations
+      description: |
+        Discovers, verifies and persists the edges that cross a repository boundary.
+
+        ```
+        Workspace → bound CodeGraphs → package / symbol / route / client indexes
+                  → PackageDependencyResolver   manifest dependency ↔ manifest name
+                  → ImportRelationResolver      import statement ↔ exported symbol
+                  → HttpRelationResolver        client call ↔ route, callee NAMED
+                  → verify() → WorkspaceRelationStore
+        ```
+
+        **Every stored relation is backed by real source evidence** — a file, a line and
+        a verbatim snippet on both sides. Nothing is promoted on name similarity, path
+        similarity or an LLM judgement:
+
+        - two repositories exporting `parse` produce NO edge;
+        - two services serving `GET /users/:id` produce NO edge on that alone. An HTTP
+          relation additionally requires the call site to name its callee (a literal
+          host, a base identifier, an env var or a config field).
+
+        **Explicit, not automatic.** Wiring this into CodeGraph sync would couple the
+        engine's lifecycle to the Workspace relation layer. Call it after binding
+        repositories or after a CodeGraph rebuild.
+
+        **Idempotent.** Relation ids are a deterministic hash of
+        (workspace, type, both endpoints), so repeating the call upserts rather than
+        duplicating. Line numbers are deliberately NOT part of that identity, so an
+        unrelated edit above an import does not mint a new relation.
+
+        **Partial failure is safe.** A repository whose graph cannot be read is reported
+        in `failures` with `stats.partial: true`, and its existing relations are left
+        untouched — a relation is only marked `stale` when BOTH of its repositories were
+        successfully read and it was not re-produced. One unreadable index can never
+        empty a workspace's graph.
+
+        Relation types produced by this build: `package_dependency`,
+        `import_dependency`, `http_call`. `rpc_call`, `grpc_call`, `event_relation` and
+        `schema_relation` are modelled but NOT discovered.
+      operationId: rebuildWorkspaceRelations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRelationRebuildRequest'
+      responses:
+        '200':
+          description: Success (including partial rebuilds — see stats.partial)
+        '400':
+          description: Missing workspace_id, bad id namespace, or unknown relation type
+        '404':
+          description: Workspace not found
+        '503':
+          description: Relation discovery is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/relations/search:
+    post:
+      tags: [Workspace]
+      summary: List verified cross-repository relations
+      description: |
+        Returns relations that a rebuild already verified against source. This endpoint
+        never discovers anything; if the workspace has never been rebuilt it returns an
+        empty list rather than computing one on the fly.
+
+        Each item is also rendered as `KnowledgeEvidence` in `results`, with
+        `source_type: "cross_repository_relation"` and `metadata.scope: "workspace"`.
+        That scope is the contract: code evidence carries `scope: "repository"` and must
+        never be composed across repositories, while these edges genuinely cross one.
+
+        `ranking_score` is the relation's own deterministic confidence and
+        `ranking_source` is always `fallback` — no LLM ranked anything here, and the
+        number can be re-derived by summing the listed `signals`.
+
+        Only `verified` relations are returned unless `include_stale` is set, which is an
+        operator affordance and is NOT reachable from the Agent tool.
+      operationId: searchWorkspaceRelations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRelationSearchRequest'
+      responses:
+        '200':
+          description: Success (including empty results)
+        '400':
+          description: Bad id namespace or unknown relation type
+        '404':
+          description: Workspace not found
+        '503':
+          description: Relation search is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/relations/graph:
+    post:
+      tags: [Workspace]
+      summary: Repository-level view of a workspace's crossing edges
+      description: |
+        Collapses the verified relations into a repository-to-repository graph: nodes with
+        in/out degree, edges grouped by relation type, and the repositories with no
+        crossing edge at all.
+
+        **Only crossing edges are here.** Per-repository call graphs stay in their own
+        CodeGraph and are reached through `code/callers` and `code/callees`; this layer
+        never copies graph nodes. A caller that wants both composes them at read time.
+
+        There is no traversal depth. One edge is a fact; a chain of edges of different
+        types and confidences is an inference this phase has not defined a rule for.
+      operationId: getWorkspaceRelationGraph
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceRelationGraphRequest'
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Bad id namespace
+        '404':
+          description: Workspace not found
+        '503':
+          description: Relation search is not wired on this deployment
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
   /workspace/wiki/search:
     post:
       tags: [Workspace]
@@ -1482,10 +1616,22 @@ paths:
         |---------|----------------------|------------------------------------------------------------------|
         | `wiki-` | `wiki`               | get_info, search, list_pages, read_page, get_graph, list_raw, read_raw |
         | `cg-`   | `code-graph`         | get_info, search, explore, callers, callees, impact, node, status, files |
-        | `ws-`   | `workspace` | list_repositories, search_wikis                                        |
+        | `ws-`   | `workspace` | list_repositories, search_wikis, search_code, code_callers, code_callees, find_cross_repository_relations |
 
         Management operations (create / delete / bind / ingest / sync) are never
-        listed here.
+        listed here. Neither is `relations/rebuild`: discovery is a control-plane
+        operation, so an Agent reads the relation graph but cannot rebuild it.
+
+        The workspace set is filtered by what the deployment actually wires — the code
+        tools disappear without code retrieval, and `find_cross_repository_relations`
+        disappears without the relation layer, rather than being advertised and then
+        answering 503.
+
+        `code_callers` / `code_callees` resolve relations INSIDE one repository
+        (`metadata.scope: "repository"`). `find_cross_repository_relations` is the only
+        workspace tool that returns edges crossing a repository boundary
+        (`metadata.scope: "workspace"`), and every one of them is backed by source
+        evidence — never by a shared symbol name or a matching route path.
       operationId: listTools
       requestBody:
         required: true
@@ -1836,6 +1982,99 @@ components:
           type: boolean
           default: false
           description: Attach `debug.selected_repositories` to the response.
+
+    CrossRepositoryRelationType:
+      type: string
+      description: >-
+        Relation kinds the model can express. This build DISCOVERS only
+        package_dependency, import_dependency and http_call; the rest are modelled so a
+        row written by a later build still parses.
+      enum:
+        - package_dependency
+        - import_dependency
+        - http_call
+        - rpc_call
+        - grpc_call
+        - event_relation
+        - schema_relation
+
+    WorkspaceRelationRebuildRequest:
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        relation_types:
+          type: array
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/CrossRepositoryRelationType'
+          description: >-
+            Optional: run only these resolvers. A type-filtered rebuild never marks the
+            types it skipped as stale.
+        skip_stale:
+          type: boolean
+          default: false
+          description: >-
+            Add relations without expressing any opinion about what disappeared. Useful
+            when rebuilding from a deliberately partial view.
+
+    WorkspaceRelationSearchRequest:
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        query:
+          type: string
+          maxLength: 2000
+          description: >-
+            Free-text filter over repository names, symbols, files and evidence text.
+            EVERY term must match — this narrows an already-verified set, it never
+            discovers a relation.
+        repository_id:
+          type: string
+          pattern: "^repo-[0-9a-z]{8}$"
+          description: Relations where this repository is the source OR the target.
+        symbol:
+          type: string
+          maxLength: 200
+          description: Exact match against either endpoint's symbol or qualified name.
+        relation_types:
+          type: array
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/CrossRepositoryRelationType'
+        relation_type:
+          $ref: '#/components/schemas/CrossRepositoryRelationType'
+        min_confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        limit:
+          type: integer
+          default: 50
+          minimum: 1
+          maximum: 500
+        offset:
+          type: integer
+          minimum: 0
+        include_stale:
+          type: boolean
+          default: false
+          description: >-
+            OPERATOR ONLY. Includes relations whose evidence was not re-found by the last
+            rebuild that covered both endpoints. Never set this for an Agent-facing call.
+
+    WorkspaceRelationGraphRequest:
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
 
     WorkspaceCodeSearchRequest:
       type: object

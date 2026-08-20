@@ -126,11 +126,25 @@ describe("renderKnowledgeToolsBlock — workspace resource tag", () => {
     expect(block).toMatch(/不要.*循环调用单 wiki \/ code-graph 搜索/);
   });
 
-  it("does not claim cross-repository code reasoning that does not exist", () => {
+  it("keeps the two scopes apart instead of blurring them", () => {
     const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
-    expect(block).toContain("不会建立跨仓库调用边");
+    // Repository-local relations: aggregated per repository, never chained across them.
     expect(block).toContain("每条关系只在单个 Repository 内成立");
     expect(block).toMatch(/不要.*串成一条调用链/);
+    // Workspace-level relations: a separate tool, a separate scope, a stated limit.
+    expect(block).toContain("find_cross_repository_relations");
+    expect(block).toContain('scope=\"workspace\"');
+    expect(block).toContain('scope=\"repository\"');
+  });
+
+  it("does not claim cross-repository reasoning that does not exist", () => {
+    const block = renderKnowledgeToolsBlock([collection], SERVICE_ID)!;
+    // The relation layer ships three evidence-backed relation types and nothing more.
+    expect(block).toContain("package_dependency / import_dependency / http_call");
+    expect(block).toMatch(/不提供.*跨仓调用图/);
+    expect(block).toMatch(/多跳链路|影响面分析/);
+    // And it must never suggest a name or path match is enough to make an edge.
+    expect(block).toContain("同名符号、相同路由路径都不会被当成关系");
   });
 
   it("states that management tools are not available to the agent", () => {

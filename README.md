@@ -128,9 +128,16 @@ Existing information → Reusable memory assets → Fewer turns → Less rework 
   knowledge scope an Agent can question as a whole. The Agent is handed a single Workspace asset rather
   than a dozen scattered wikis: it asks once, and the server works out which repositories the question
   belongs to, searches only those repositories' wikis, reranks the candidates into one comparable
-  ordering, and returns evidence that names its source repository and page. This phase covers
-  **documentation** retrieval across repositories; a Repository can already bind a CodeGraph, but
-  **cross-repository code reasoning is not provided yet**.
+  ordering, and returns evidence that names its source repository and page. The same routing also
+  drives cross-repository **symbol** search over the bound CodeGraphs — resolved inside each
+  repository's own graph and then aggregated, never stitched into a cross-repository call chain.
+
+  On top of that, a Workspace can discover **verified static cross-repository relations** for
+  selected relation types: `package_dependency`, `import_dependency` and `http_call`. Each edge
+  carries the file, line and verbatim snippet on both sides. Nothing is inferred from a shared
+  symbol name, a matching route path or an LLM's opinion — two repositories that both export
+  `parse`, or both serve `GET /users/:id`, produce no edge at all. There is **no cross-repository
+  call graph, no multi-hop traversal and no impact analysis**.
   See [MemoryKnowledge/README.md](./MemoryKnowledge/README.md#workspace跨仓库知识工作区).
 
 > Wiki keeps Agents from reading every file list before getting to work. CodeGraph doesn't just tell them "the code is here" — it tells them "changing this might affect those."

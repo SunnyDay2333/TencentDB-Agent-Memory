@@ -81,6 +81,8 @@ export function createApp() {
     workspaceRetriever: knowledgeModule.workspaceRetriever,
     repositoryProfileService: knowledgeModule.repositoryProfileService,
     workspaceCodeSearch: knowledgeModule.workspaceCodeSearch,
+    relationManager: knowledgeModule.relationManager,
+    relationSearch: knowledgeModule.relationSearch,
     publicBaseUrl: config.publicBaseUrl,
   }));
 
@@ -93,6 +95,7 @@ export function createApp() {
     workspaceService: knowledgeModule.workspaceService,
     workspaceRetriever: knowledgeModule.workspaceRetriever,
     workspaceCodeSearch: knowledgeModule.workspaceCodeSearch,
+    relationSearch: knowledgeModule.relationSearch,
   }));
 
   // internal/* — control-plane endpoints (TMC / operator). Per-instance LLM routing.

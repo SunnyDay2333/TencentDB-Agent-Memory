@@ -189,9 +189,12 @@ describe("Agent self-discovery through the real server", () => {
     const res = await call("/tools/list", { knowledge_id: workspaceId });
     expect(res.status).toBe(200);
     expect(res.body.data.type).toBe("workspace");
+    // Read-only, and no management verb. `find_cross_repository_relations` READS the
+    // relation graph; rebuilding it is control-plane and deliberately absent.
     expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
       "code_callees",
       "code_callers",
+      "find_cross_repository_relations",
       "list_repositories",
       "search_code",
       "search_wikis",

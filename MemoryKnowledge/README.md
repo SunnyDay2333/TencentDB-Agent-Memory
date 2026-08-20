@@ -11,7 +11,7 @@
 | --- | --- |
 | **LLM-Wiki** | 上传/拉取文档 → LLM 抽取结构化页面 → FTS5 全文检索 + 知识图谱 |
 | **Code-Graph** | `git clone` 仓库 → CodeGraph 索引（符号、调用、文件树）→ 探索查询 |
-| **Workspace**（跨仓库知识工作区） | 把一个团队的多个 Repository 组织成复合知识资产。Agent 一次提问，服务端自动路由到最相关的若干仓库、只检索它们的 Wiki，再统一重排，返回带仓库出处的可追溯证据 |
+| **Workspace**（跨仓库知识工作区） | 把一个团队的多个 Repository 组织成复合知识资产。Agent 一次提问，服务端自动路由到最相关的若干仓库、只检索它们的 Wiki / CodeGraph，再统一重排，返回带仓库出处的可追溯证据；并可在这些仓库之间发现**有源码证据支撑**的跨仓依赖关系 |
 | **Auto-Sync**（可选） | 定时扫描 code-graph，FIFO 队列 + worker pool 自动拉取 git 更新并重建索引。默认关闭，见 `docs/data-flow.md` §9。 |
 | **Tools** | `POST /v3/tools/list`、`/v3/tools/call`，供 Agent / Kernel 自发现调用 |
 | **状态回调** | ingest/sync 完成后回调 Panel（`TMC_CALLBACK_URL`），再写远端 meta / knowledge |
@@ -110,7 +110,12 @@ Team
 └── Workspace (ws-)              一个团队内的跨仓库知识范围
     └── Repository (repo-)       一个软件仓库
         ├── Wiki (wiki-)         绑定已有资产，复用现有单 Wiki 引擎，索引不合并
-        └── CodeGraph (cg-)      绑定已有资产（本阶段不做跨仓库代码推理）
+        └── CodeGraph (cg-)      绑定已有资产，复用现有单图引擎，图不合并
+
+跨仓库关系（Phase 2B）单独存放，只存**跨越仓库边界**的边：
+
+    Workspace
+      └── CrossRepositoryRelation (rel-)   已用真实源码证据验证过的跨仓依赖
 ```
 
 | 概念 | 代码类型 | ID 前缀 | Metadata `asset_type` | Knowledge entity `type` |
@@ -132,7 +137,9 @@ Team
 /v3/workspace/repository/bind | unbind        # Workspace ↔ Repository
 /v3/workspace/repository/profile/refresh      # 重建路由用的 Repository Profile
 /v3/workspace/asset/bind   | unbind           # Repository ↔ Wiki / CodeGraph
-/v3/workspace/wiki/search                     # 跨仓库检索
+/v3/workspace/wiki/search                     # 跨仓库文档检索
+/v3/workspace/code/search | callers | callees # 跨仓库代码检索（逐仓解析后汇总）
+/v3/workspace/relations/rebuild | search | graph  # 跨仓库关系（Phase 2B）
 ```
 
 约定：
@@ -300,7 +307,10 @@ query
 > 会产生两条各自归属的结果，**不会**被拼成一条跨仓调用链——那条边在数据里根本不存在。
 > 每条证据的 `metadata.scope` 恒为 `"repository"`，把这个保证写进 payload 而不只写在文档里。
 >
-> **尚未实现**：跨仓库调用图 / 跨仓影响面传播 / HTTP·RPC·gRPC 关系推断 / 包依赖图 /
+> **本节仍然成立**：`search_code` / `code_callers` / `code_callees` 永远不产生跨仓边。
+> 跨仓关系是**另一层**、另一套 API、另一个 `scope`——见下一节。
+>
+> **仍未实现**：跨仓库调用图 / 跨仓影响面传播 / 多跳链路 / RPC·gRPC 关系推断 /
 > 事件订阅关系 / GraphRAG。`impact` 本阶段**不对外暴露**：底层 `getImpactRadius` 返回的
 > node 映射为空，要产出诚实的证据还需额外解析；而「repository-local impact」这个说法
 > 很容易被 Agent 读成跨仓影响面。宁可少一个工具，也不要一个会被误解的工具。
@@ -318,6 +328,62 @@ query
    排到实现代码前面。因此检索会**超量取候选再排序**：先分「已发布源码 / 测试」，再分
    「定义 / 附带绑定」，file 节点最后。两者都是**偏好而非过滤**——只存在于测试里的符号仍然搜得到。
 4. 一个 CodeGraph 被多个 Repository 绑定时只查询一次，但结果会归属到每个绑定它的 Repository。
+
+### 跨仓库关系（Phase 2B）
+
+Phase 2A 回答"代码在哪"，Phase 2B 开始回答"这些仓库**凭什么**、**通过什么证据**发生关系"。
+
+```text
+每个 Repository 的 CodeGraph（互不相连）
+  → package / symbol / route / client 四个索引
+  → PackageDependencyResolver    manifest 依赖键 ↔ manifest 包名
+  → ImportRelationResolver       import 语句 ↔ 目标导出符号
+  → HttpRelationResolver         客户端调用 ↔ 路由定义，且调用点**指名**被调方
+  → verify()                     候选升级为关系的**唯一**通道
+  → WorkspaceRelationStore       只存跨仓边，per-repo 图原样不动
+```
+
+**Candidate ≠ Relation**，这是整层的地基。同名符号、相似路径、相似文件名**只能**作为
+候选信号，永远不能直接成边：
+
+| 看起来像关系 | 实际 | 本层输出 |
+| --- | --- | --- |
+| A 和 B 都导出 `parse` | 两个无关的解析库 | **无边** |
+| A 和 B 都提供 `GET /users/:id` | 两个独立服务 | **无边** |
+| C 调 `${BASE_URL}/users/1`，A/B 都提供该路由 | 无法判断在调谁 | **无边**（记为 `insufficient_evidence`） |
+| A 的注释里提到 `@acme/common-sdk` | 只是 TODO | **无边** |
+
+已实现三类关系，每条都带 source/target 两端的文件、行号和逐字片段：
+
+| 关系 | 证据 | 端点粒度 |
+| --- | --- | --- |
+| `package_dependency` | A 的 `package.json` 依赖键 == B 的 `package.json` `name` | 仓库级 |
+| `import_dependency` | A 某源文件的 import 语句命中 B 发布的包；能唯一定位时再落到 B 的导出符号 | 文件级 → 符号级 |
+| `http_call` | A 的 `fetch` / `axios.<method>` 调用命中 B 的 route 节点，**且**调用点通过 host / base 常量 / 环境变量 / 配置字段指名 B | 符号级 |
+
+**未实现**（已建模但不产出）：`rpc_call` / `grpc_call` / `event_relation` /
+`schema_relation`。CodeGraph 里没有 IDL、没有字符串字面量、没有 broker topic，产出它们只能靠猜。
+
+`confidence` 是**signals 权重之和**，不是黑盒分数——把 `signals` 里的 weight 加起来就能得到它。
+HTTP 关系的三个必需 signal（`http_client_call` + `http_route_definition` +
+`service_target_identified`）缺一不可，且**先查 signal 是否齐全再看分数**，任何数量的可选
+signal 都无法替代缺失的必需 signal。
+
+**关系 ID 是确定性哈希**（workspace + type + 两端 endpoint），不含行号：
+重建幂等、可 upsert；import 上方插一行不会凭空产生一条"新关系"。
+
+**部分失败不会清空图**：一个 CodeGraph 读不出来只会进 `failures[]` 并置 `stats.partial`，
+它的既有关系原样保留。只有**两端仓库本次都成功读取**且关系没有被重新产出，才会标记 `stale`。
+一次索引故障永远不能删掉整张图。
+
+Agent 工具：`find_cross_repository_relations`（只读；重建是控制面动作，不对 Agent 开放）。
+每条证据 `source_type = "cross_repository_relation"`、`metadata.scope = "workspace"`——
+与代码证据的 `scope = "repository"` 形成对照，Agent 一眼就能分辨哪些结果可以跨仓组合。
+
+**验收结果**（12 个仓库真实建图 + 声明式 ground truth，见 `src/relations/relation-acceptance.e2e.test.ts`）：
+Precision = 1.000、Recall = 1.000、F1 = 1.000，**假边 0 条**；6 个 negative case 全部保持无边；
+重复 rebuild 幂等。性能在 5 / 10 / 20 仓库上单仓成本不升反降（1.60 → 1.10 → 0.85 ms），
+说明走的是索引查表而非 O(N² × nodes)。
 
 ### 代码检索服务端配置
 
@@ -341,7 +407,7 @@ query
 复现命令见 `scripts/acceptance/README.md`。
 
 > 这些数字衡量的是**文档检索**：仓库路由是否选对、证据是否可追溯回原页。
-> 它们**不**代表任何跨仓库代码推理能力——那部分尚未实现。
+> 代码检索（Phase 2A）与跨仓关系（Phase 2B）的数字见各自小节。
 
 ### 检索相关服务端配置
 

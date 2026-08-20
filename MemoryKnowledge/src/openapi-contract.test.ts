@@ -44,6 +44,9 @@ const WORKSPACE_PATHS = [
   "/workspace/code/search",
   "/workspace/code/callers",
   "/workspace/code/callees",
+  "/workspace/relations/rebuild",
+  "/workspace/relations/search",
+  "/workspace/relations/graph",
 ];
 
 describe("openapi.yaml documents the cross-repository surface", () => {
@@ -53,7 +56,7 @@ describe("openapi.yaml documents the cross-repository surface", () => {
     expect(doc.paths["/code-graph/search"]).toBeDefined();
   });
 
-  it("documents all 19 workspace endpoints as POST", () => {
+  it("documents all 22 workspace endpoints as POST", () => {
     for (const path of WORKSPACE_PATHS) {
       expect(doc.paths[path], `missing ${path}`).toBeDefined();
       expect(doc.paths[path].post, `${path} should be POST`).toBeDefined();
