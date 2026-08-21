@@ -582,6 +582,60 @@ Live 图是无环的（脚本自己测了），所以**环处理是在 authored 
 
 详见 `PHASE_2C_DELIVERY_REPORT.md` 与 `scripts/acceptance/phase2c-live-result.json`。
 
+### 跨仓库影响面（Phase 2D）
+
+在 Phase 2C 的「关系能不能串、串起来是什么意思」之后，回答它刻意停下的那个问题：
+
+> 给定一个**有明确类型**的变更，它可能传播到哪些仓库？依据是什么？
+
+第一原则，整层代码都围绕它排布：
+
+```text
+reachable ≠ affected
+```
+
+只有当**这条边上的证据点名了发生变化的那个东西**时才传播——import 边点名的符号就是被删的符号、
+被调用的路由就是被删的路由、manifest 里声明的包就是变了的包。仅仅图上连通，不传播任何东西。
+
+所以变更必须有类型：`symbol_removed`、`symbol_signature_changed`、`package_api_changed`、
+`http_endpoint_removed`、`http_endpoint_changed`、`http_contract_changed`、`file_changed`。
+`repository_changed` 建模了但**按名字拒绝**——「B 里有东西改了」只能靠遍历所有边来回答，那就是可达性。
+填了与类型无关的字段会报 400，而不是被忽略。
+
+**影响方向与关系存储方向相反。** `A --package_dependency--> B` 表示 A 依赖 B，所以 B 变了才可能影响 A。
+引擎自己建一份反向邻接，**从不**把 `WorkspacePath.edges` 的顺序当作传播顺序——复用它会得到一个
+把变更往下游传的引擎，方向正好错了，而且演示起来毫无破绽。`http_call` 上没有任何正向传播路径：
+这条边不记录服务端 handler 消费了什么。
+
+三种 level，描述的是**传播状态而不是严重程度**：
+
+| level | 含义 |
+| --- | --- |
+| `direct` | 一跳，且这条边的证据点名了变化的符号 / 路由 / 包 |
+| `transitive` | 多跳且每跳都是静态关系——目标的构建闭包里含有被改的代码，**不代表目标用到了它** |
+| `potential` | 边是真的，但证据点不出变化的是什么：namespace import、没有 schema 证据的 contract 变更 |
+
+单条规则里最关键的一行是 `PackageImpactRule.supports()` 对 `symbol_removed` 返回 `false`：
+manifest 只点名包、从不点名符号，用它回答符号问题会把所有消费方都报出来，无论改的是哪个符号。
+
+**这一层没有 `safe` 语义**——模型、API、工具描述、MCP schema、OpenAPI 里都没有可以写入安全结论的字段。
+`found=false` 只代表当前已索引的静态关系图里没找到影响，是关于索引的陈述，不是关于代码的陈述。
+
+| 层次 | 数据来源 | 结果 |
+| --- | --- | --- |
+| Authored GT | 19 个仓库、24 个场景（其中 8 个必须返回空）、29 条声明影响 | 29/29，P = R = F1 = 1.000，false impact 0，false safe 0，level upgrade 0 |
+| **Live** | Express 生态 12 个真实仓库、57 条真实关系 | 31/31，P = R = F1 = 1.000，direct 26 + transitive 5，false impact 0 |
+
+Live 的 ground truth 来自 **Hub 之外**：按 Hub 索引的那个 commit 从 GitHub 拉每个仓库的
+`package.json`，用 manifest 推出依赖图再反向——12 个文件、26 条依赖边，一个字节都不来自关系库。
+
+两条 live 限制，在结果文件里写作 `measurable: false` + `reason`，而不是空集合上的 1.0：
+live 的 Express 是 CommonJS，**没有任何 import 关系解析到单个导出符号**，所以符号级影响在 live
+只能验证负向（不产生 direct、不走 package 边），正向在 authored fixture 上验证；live 的
+`http_call` 关系数为 0，所以 HTTP 影响 live 不可测。
+
+详见 `PHASE_2D_DELIVERY_REPORT.md` 与 `scripts/acceptance/phase2d-live-result.json`。
+
 ### 代码检索服务端配置
 
 | 环境变量 | 默认值 | 说明 |

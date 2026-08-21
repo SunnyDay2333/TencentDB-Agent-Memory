@@ -293,3 +293,92 @@ block recording the Hub image the numbers came from and whether it was hot-patch
 `HUB_HOT_PATCHED` / `HUB_IMAGE_NOTE` to `phase2c-live-result.mjs` to fill it in.
 
 The last recorded run is checked in as `phase2c-live-result.json`.
+
+## 6. Phase 2D — cross-repository impact and change propagation
+
+Two levels again, and this time the in-repo one is where every level and every change type
+is measurable at all — see the live limits at the end.
+
+### In-repo, no deployment needed
+
+```bash
+cd MemoryKnowledge && npx vitest run src/relations/impact/
+```
+
+Four files:
+
+- `impact-units.test.ts` — the rules that decide whether a change may travel an edge, one at
+  a time. Mostly negatives: `supports()` returning `false` is the mechanism that separates
+  impact analysis from reachability, and it is asserted per forbidden row of the matrix.
+- `impact-acceptance.e2e.test.ts` — 19 repositories, 17 relations, **24 scenarios** with
+  exhaustive per-scenario ground truth, of which **8 must return nothing**. Ground truth is
+  per scenario and complete, so an impact that is not expected is a false positive rather
+  than a bonus. It prints impact Precision / Recall / F1 overall and per level, and asserts
+  **zero false impacts** and **zero level upgrades** — a repository returned at a stronger
+  level than the evidence allows. Set `PHASE2D_METRICS_OUT=/tmp/p2d-authored.json` to write
+  the numbers out.
+- `impact-api.test.ts` — the HTTP route, the bounds endpoint and the Agent tool, including
+  that the operator-only traversal knobs are not reachable from `tools/call` and that the
+  Agent and HTTP surfaces give the same 400 for the same mistake.
+- `impact-performance.e2e.test.ts` — 10 / 20 / 35 repositories and up to 1000 relations,
+  asserting the traversal stays bounded and that hitting a bound is **reported** rather than
+  silently truncating.
+
+The negative cases are the ones worth reading: a symbol change never travels a package edge,
+a route change never travels a static edge, an internal file no edge names reaches nothing,
+a change never reaches its own provider, and a chain that has crossed a runtime edge may not
+be extended even through a static one.
+
+### Against a running Memory Hub
+
+Reuses the Phase 2B.5 workspace — no new setup, no cloning:
+
+```bash
+TDAI_SERVICE_ID=<instance-id> WS=<ws-id> OTHER_WS=<peer-ws-id>,<other-peer-ws-id> \
+  OUT=/tmp/p2d-eval.json node scripts/acceptance/phase2d-live-eval.mjs
+```
+
+The ground truth here comes from **outside the Hub entirely**, the same way Phase 2B's did:
+each repository's `package.json` is fetched from `raw.githubusercontent.com` at the exact
+commit the Hub indexed, and the dependency graph derived from those manifests
+(`A depends on B ⟺ a dependency key in A's manifest equals B's manifest "name"`). Reverse it
+and you have, by definition, the repositories a change to B's package API may reach. Twelve
+files a reviewer can open, and not one byte read from the relation store.
+
+It also checks, on every answer: the coverage block and its sentence are present and deny
+safety; every step runs from the relation's TARGET to its SOURCE (the direction trap); the
+published confidence really is `min(edge) × rule × specificity × hop^(hops-1)`; every step is
+quotable and its relation re-fetchable by id; no returned chain repeats a repository; every
+explanation has one sentence per step plus a conclusion that states the level; workspace
+isolation over a repository two Workspaces share; and that every refusal — untyped change,
+unknown type, missing required field, meaningless field, unimplemented type — is a 400 that
+names the problem.
+
+Then collapse everything into the checked-in artifact:
+
+```bash
+EVAL=/tmp/p2d-eval.json AUTHORED=/tmp/p2d-authored.json \
+  P2C=/tmp/p2d-regression-p2c.json P2B=/tmp/p2d-regression-p2b.json \
+  P2A=/tmp/p2d-regression-p2a.json P1=/tmp/p2d-regression-p1.json \
+  OUT=scripts/acceptance/phase2d-live-result.json \
+  node scripts/acceptance/phase2d-live-result.mjs
+```
+
+Pass `HUB_IMAGE` / `HUB_IMAGE_ID` / `HUB_IMAGE_ARCH` / `HUB_IMAGE_BUILT_FROM_SOURCE` /
+`HUB_HOT_PATCHED` / `HUB_IMAGE_NOTE` to fill in the `deployment` block.
+
+Three limits the artifact records rather than hides, all of them written as
+`measurable: false` with a reason rather than as a ratio over an empty set:
+
+- **Symbol-level impact is not measurable positively on this dataset.** The live Express
+  estate is CommonJS, so **zero** `import_dependency` relations resolve to a single exported
+  symbol. What the live run proves instead is the negative — a symbol change produces no
+  direct impact and never travels a package edge — and the positive is measured on the
+  authored fixture.
+- **HTTP impact is not measurable live.** The workspace holds zero `http_call` relations, so
+  no route change can propagate in it.
+- **`potential` has no live ground truth.** The manifest oracle defines direct and transitive
+  impact exactly and has no notion of an unnamed used surface, so inventing an expectation
+  for `potential` would be inventing ground truth.
+
+The last recorded run is checked in as `phase2d-live-result.json`.

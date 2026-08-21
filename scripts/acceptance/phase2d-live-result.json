@@ -1,0 +1,657 @@
+{
+  "timestamp": "2026-08-21T07:55:30.737Z",
+  "phase": "2D",
+  "provenance": {
+    "code_commit": "5a2dbf219bbbd0e65c3201472e3896b64a11d2ad",
+    "code_commit_subject": "feat(impact): propagate typed changes only where the evidence names them",
+    "validated_source_commit": "5a2dbf219bbbd0e65c3201472e3896b64a11d2ad",
+    "validated_source_subject": "feat(impact): propagate typed changes only where the evidence names them",
+    "artifact_commit": null,
+    "artifact_commit_note": "unknowable at write time — this file is generated before the commit that contains it; see PHASE_2D_DELIVERY_REPORT.md §22",
+    "branch": "feat/workspace-impact-analysis-phase2d",
+    "production_code_clean": true
+  },
+  "deployment": {
+    "hub_image": "tencentdb-agent-memory-local/memory-hub:2.0.1-beta.2-phase2d",
+    "hub_image_id": "sha256:7403912f4b46c13777bea1ba18b875cd74c1087049e6a10222434ebff072bcd8",
+    "hub_image_architecture": "arm64",
+    "built_from_source": true,
+    "hot_patched": false,
+    "note": "canonical build via deploy/panel-knowledge-combined/publish.sh (PUSH=0, LOAD_PLATFORM=linux/arm64); the Phase 2D impact layer is compiled into the image"
+  },
+  "workspace_id": "ws-h61u4o2u",
+  "knowledge_base_url": "http://127.0.0.1:8424/v3",
+  "workspace_repository_count": 12,
+  "workspace_relation_count": 57,
+  "relations_by_type": {
+    "package_dependency": 26,
+    "import_dependency": 31
+  },
+  "impact_metrics": {
+    "overall": {
+      "measurable": true,
+      "tp": 31,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "direct": {
+      "measurable": true,
+      "tp": 26,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "transitive": {
+      "measurable": true,
+      "tp": 5,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "potential": {
+      "measurable": false,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0,
+      "reason": "No live potential-impact ground truth exists: the manifest oracle defines direct and transitive impact exactly, and has no notion of an unnamed used surface. Potential impact is measured on the authored fixture instead.",
+      "measured_instead_in": [
+        "MemoryKnowledge/src/relations/impact/impact-acceptance.e2e.test.ts"
+      ]
+    },
+    "http_impact": {
+      "measurable": false,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0,
+      "reason": "No live HTTP impact ground truth exists in this workspace: it holds 0 http_call relations, so no route change can propagate here. Measured on the authored fixture and on relations the real Phase 2B pipeline discovers instead.",
+      "measured_instead_in": [
+        "MemoryKnowledge/src/relations/impact/impact-acceptance.e2e.test.ts",
+        "MemoryKnowledge/src/relations/impact/impact-units.test.ts"
+      ]
+    },
+    "oracle": "package.json manifests fetched from GitHub at the indexed commit, reversed into an impact adjacency",
+    "queries_run": 12,
+    "max_hops": 3
+  },
+  "ground_truth": {
+    "source": "package.json fetched from raw.githubusercontent.com at the commit the Hub indexed",
+    "manifests_read": 12,
+    "manifest_sources": [
+      {
+        "repository": "P2B Live · express",
+        "url": "https://raw.githubusercontent.com/expressjs/express/61ccf2ea8c1b/package.json",
+        "package_name": "express"
+      },
+      {
+        "repository": "P2B Live · serve-static",
+        "url": "https://raw.githubusercontent.com/expressjs/serve-static/74be78a8ffad/package.json",
+        "package_name": "serve-static"
+      },
+      {
+        "repository": "P2B Live · send",
+        "url": "https://raw.githubusercontent.com/pillarjs/send/092f3fc77f0e/package.json",
+        "package_name": "send"
+      },
+      {
+        "repository": "P2B Live · finalhandler",
+        "url": "https://raw.githubusercontent.com/pillarjs/finalhandler/5546c4350db8/package.json",
+        "package_name": "finalhandler"
+      },
+      {
+        "repository": "P2B Live · parseurl",
+        "url": "https://raw.githubusercontent.com/pillarjs/parseurl/97cab2ffdba7/package.json",
+        "package_name": "parseurl"
+      },
+      {
+        "repository": "P2B Live · encodeurl",
+        "url": "https://raw.githubusercontent.com/pillarjs/encodeurl/059977240f83/package.json",
+        "package_name": "encodeurl"
+      },
+      {
+        "repository": "P2B Live · etag",
+        "url": "https://raw.githubusercontent.com/jshttp/etag/5df2cfdd46d3/package.json",
+        "package_name": "etag"
+      },
+      {
+        "repository": "P2B Live · fresh",
+        "url": "https://raw.githubusercontent.com/jshttp/fresh/ee7367318cf8/package.json",
+        "package_name": "fresh"
+      },
+      {
+        "repository": "P2B Live · range-parser",
+        "url": "https://raw.githubusercontent.com/jshttp/range-parser/f4bf1736f28a/package.json",
+        "package_name": "range-parser"
+      },
+      {
+        "repository": "P2B Live · on-finished",
+        "url": "https://raw.githubusercontent.com/jshttp/on-finished/500c84cec0c4/package.json",
+        "package_name": "on-finished"
+      },
+      {
+        "repository": "P2B Live · http-errors",
+        "url": "https://raw.githubusercontent.com/jshttp/http-errors/814207e1f69e/package.json",
+        "package_name": "http-errors"
+      },
+      {
+        "repository": "P2B Live · escape-html",
+        "url": "https://raw.githubusercontent.com/component/escape-html/b42947eefa79/package.json",
+        "package_name": "escape-html"
+      }
+    ],
+    "dependency_edges": 26
+  },
+  "authored_metrics": {
+    "repositories": 19,
+    "relations": 17,
+    "scenarios": 24,
+    "empty_scenarios": 8,
+    "declared_impacts": 29,
+    "overall": {
+      "measurable": true,
+      "tp": 29,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "direct": {
+      "measurable": true,
+      "tp": 15,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "transitive": {
+      "measurable": true,
+      "tp": 8,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    },
+    "potential": {
+      "measurable": true,
+      "tp": 6,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "false_impacts": 0,
+      "false_safe": 0,
+      "level_upgrades": 0
+    }
+  },
+  "symbol_level": {
+    "live_symbol_resolved_imports": 0,
+    "positive_measurable": false,
+    "reason": "The live Express estate is CommonJS, so no import_dependency relation resolves to a single exported symbol. Symbol-level impact is therefore measured positively on the authored fixture, and negatively here.",
+    "negative_checks": [
+      {
+        "origin": "P2B Live · express",
+        "package_consumers": 0,
+        "returned": 0,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [],
+        "relation_types": [],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · serve-static",
+        "package_consumers": 1,
+        "returned": 0,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [],
+        "relation_types": [],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · send",
+        "package_consumers": 2,
+        "returned": 2,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [
+          "potential"
+        ],
+        "relation_types": [
+          "import_dependency"
+        ],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · finalhandler",
+        "package_consumers": 1,
+        "returned": 1,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [
+          "potential"
+        ],
+        "relation_types": [
+          "import_dependency"
+        ],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · parseurl",
+        "package_consumers": 3,
+        "returned": 3,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [
+          "potential"
+        ],
+        "relation_types": [
+          "import_dependency"
+        ],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · encodeurl",
+        "package_consumers": 4,
+        "returned": 4,
+        "direct": 0,
+        "leaked_through_package_edge": 0,
+        "levels": [
+          "potential"
+        ],
+        "relation_types": [
+          "import_dependency"
+        ],
+        "passed": true
+      }
+    ],
+    "negative_passed": true,
+    "never_travels_a_package_edge": true
+  },
+  "direction": {
+    "passed": true,
+    "checks": [
+      {
+        "origin": "P2B Live · express",
+        "providers": 11,
+        "reached_a_provider": 0,
+        "provider_names": [],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · serve-static",
+        "providers": 4,
+        "reached_a_provider": 0,
+        "provider_names": [],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · send",
+        "providers": 7,
+        "reached_a_provider": 0,
+        "provider_names": [],
+        "passed": true
+      },
+      {
+        "origin": "P2B Live · finalhandler",
+        "providers": 4,
+        "reached_a_provider": 0,
+        "provider_names": [],
+        "passed": true
+      }
+    ],
+    "step_direction_problems": 0
+  },
+  "workspace_isolation_passed": true,
+  "workspace_isolation": {
+    "checks": [
+      {
+        "name": "ws-h61u4o2u and ws-457vk7qv answer independently for a repository both hold",
+        "passed": true,
+        "detail": "ws-h61u4o2u: 2 impacts; ws-457vk7qv: 0 impacts; 0 shared relation ids"
+      },
+      {
+        "name": "an impact id in ws-h61u4o2u is not reused in ws-457vk7qv",
+        "passed": true,
+        "detail": "2 vs 0 impacts compared"
+      },
+      {
+        "name": "a repository of ws-86dpprsj that ws-h61u4o2u does not hold is refused as a change origin",
+        "passed": true,
+        "detail": "code=404 repository not in this workspace: repo-bnfx609i"
+      },
+      {
+        "name": "a repository of no workspace at all is refused as a change origin",
+        "passed": true,
+        "detail": "code=404 repository not in this workspace: repo-00000000"
+      },
+      {
+        "name": "another tenant cannot analyse impact in this workspace",
+        "passed": true,
+        "detail": "code=404 workspace not found"
+      }
+    ],
+    "passed": true
+  },
+  "refusals_passed": true,
+  "refusals": [
+    {
+      "name": "an untyped change is refused by name",
+      "passed": true,
+      "detail": "HTTP 400: change_type: change_type \"repository_changed\" is modelled but not implemented in Phase 2D. Supported: symbol_removed, symbol_signature_changed, package_api_changed, http_endpoint_removed, http_endpoint_changed, http_contract_changed, file_changed"
+    },
+    {
+      "name": "an unknown change type is refused",
+      "passed": true,
+      "detail": "HTTP 400: change_type: unknown change_type. Supported: symbol_removed, symbol_signature_changed, package_api_changed, http_endpoint_removed, http_endpoint_changed, http_contract_changed, file_changed"
+    },
+    {
+      "name": "a missing required field is refused, naming it",
+      "passed": true,
+      "detail": "HTTP 400: symbol: symbol is required for change_type \"symbol_removed\""
+    },
+    {
+      "name": "a field with no meaning for the type is refused rather than ignored",
+      "passed": true,
+      "detail": "HTTP 400: symbol: symbol has no meaning for change_type \"package_api_changed\" and must be omitted"
+    },
+    {
+      "name": "a version change is refused, because semver satisfaction is never evaluated",
+      "passed": true,
+      "detail": "HTTP 400: change_type: change_type \"package_version_changed\" is modelled but not implemented in Phase 2D. Supported: symbol_removed, symbol_signature_changed, package_api_changed, http_endpoint_removed, http_endpoint_changed, http_contract_changed, file_changed"
+    }
+  ],
+  "no_impact_semantics_correct": true,
+  "no_impact_case": {
+    "repository": "P2B Live · express",
+    "change": "file_changed on a file no relation names",
+    "found": false,
+    "impacts": 0,
+    "incomplete_static_graph": true,
+    "no_impact_meaning": "No verified impact was found in the currently indexed static relation graph. This is not evidence that the change is safe: the graph is high-precision and deliberately incomplete, and this analysis is static, not runtime.",
+    "analysis_limits": [
+      "Static analysis over verified cross-repository relations. Nothing here proves that any code executed.",
+      "An impact is a CANDIDATE backed by evidence, not a proof that the target will break.",
+      "Absence of impact is never a safety claim. There is no 'safe' verdict in this API by design.",
+      "A transitive impact says the target's build closure contains the changed code. It does not say the target uses it.",
+      "No runtime tracing, no data-flow analysis, no blast-radius scoring, and no LLM inference is involved."
+    ]
+  },
+  "no_safe_field_anywhere": true,
+  "integrity": {
+    "confidence_problems": 0,
+    "evidence_problems": 0,
+    "explanation_problems": 0,
+    "coverage_problems": 0,
+    "direction_problems": 0,
+    "details": {
+      "confidence": [],
+      "confidence_count": 0,
+      "evidence": [],
+      "evidence_count": 0,
+      "explanation": [],
+      "explanation_count": 0,
+      "coverage": [],
+      "coverage_count": 0,
+      "direction": [],
+      "direction_count": 0
+    }
+  },
+  "bounds": {
+    "max_hops": {
+      "default": 3,
+      "hard_maximum": 5
+    },
+    "max_results": {
+      "default": 50,
+      "hard_maximum": 500
+    },
+    "supported_change_types": [
+      "symbol_removed",
+      "symbol_signature_changed",
+      "package_api_changed",
+      "http_endpoint_removed",
+      "http_endpoint_changed",
+      "http_contract_changed",
+      "file_changed"
+    ],
+    "supported_impact_levels": [
+      "direct",
+      "transitive",
+      "potential"
+    ],
+    "matrix_entries": 21,
+    "symbol_removed_over_package_dependency_allowed": false,
+    "symbol_removed_over_import_dependency_allowed": true,
+    "every_allowed_row_runs_against_the_arrow": true
+  },
+  "hop_bound": {
+    "origin": "P2B Live · encodeurl",
+    "direct_consumers": 4,
+    "requested": 99,
+    "enforced": 5,
+    "impacts_returned": 4,
+    "longest_returned": 1,
+    "within_hard_maximum": true,
+    "bounded_out": false,
+    "timeout": false
+  },
+  "traversal": {
+    "mean_expanded_edges": 8.958333333333334,
+    "max_expanded_edges": 26,
+    "mean_latency_ms": 5.75,
+    "max_latency_ms": 15
+  },
+  "agent_tools": {
+    "tools_listed": [
+      "list_repositories",
+      "search_code",
+      "code_callers",
+      "code_callees",
+      "find_cross_repository_relations",
+      "find_cross_repository_paths",
+      "analyze_cross_repository_impact",
+      "search_wikis"
+    ],
+    "impact_tool_present": true,
+    "description_states_reachable_not_affected": true,
+    "description_disclaims_runtime": true,
+    "description_denies_safety": true,
+    "call": {
+      "found": false,
+      "impacts": 0,
+      "levels": [],
+      "coverage_present": true,
+      "debug_leaked": false
+    }
+  },
+  "queries": [
+    {
+      "change": "package_api_changed @ P2B Live · express",
+      "expected": 0,
+      "returned": 0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · serve-static",
+      "expected": 1,
+      "returned": 1,
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · send",
+      "expected": 2,
+      "returned": 2,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · finalhandler",
+      "expected": 1,
+      "returned": 1,
+      "tp": 1,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · parseurl",
+      "expected": 3,
+      "returned": 3,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · encodeurl",
+      "expected": 4,
+      "returned": 4,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · etag",
+      "expected": 3,
+      "returned": 3,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · fresh",
+      "expected": 3,
+      "returned": 3,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · range-parser",
+      "expected": 3,
+      "returned": 3,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · on-finished",
+      "expected": 4,
+      "returned": 4,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · http-errors",
+      "expected": 3,
+      "returned": 3,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "change": "package_api_changed @ P2B Live · escape-html",
+      "expected": 4,
+      "returned": 4,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    }
+  ],
+  "regression": {
+    "phase_2c_live": {
+      "overall": {
+        "measurable": true,
+        "tp": 547,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "false_impacts": 0,
+        "false_safe": 0,
+        "level_upgrades": 0
+      },
+      "static_dependency": {
+        "measurable": true,
+        "tp": 547,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "false_impacts": 0,
+        "false_safe": 0,
+        "level_upgrades": 0
+      },
+      "queries_run": 284,
+      "paths_returned": 547,
+      "workspace_isolation_passed": true
+    },
+    "phase_2b_live": {
+      "passed": true,
+      "checks_passed": 18,
+      "checks_total": 18
+    },
+    "phase_2a_live": {
+      "repository_recall_at_1": 1,
+      "repository_recall_at_3": 1,
+      "evidence_hit_rate": 1,
+      "routing_fallback_rate": 0.08333333333333333,
+      "partial_failure_rate": 0
+    },
+    "phase_1_live": {
+      "repository_recall_at_1": 0.8333333333333334,
+      "repository_recall_at_3": 1,
+      "evidence_from_expected_repository_rate": 1,
+      "routing_fallback_rate": 0,
+      "partial_failure_rate": 0,
+      "llm_rerank_rate": 1
+    }
+  }
+}
