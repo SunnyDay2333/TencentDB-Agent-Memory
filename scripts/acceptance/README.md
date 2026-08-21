@@ -175,7 +175,7 @@ live dataset are measured.
 cd MemoryKnowledge && npx vitest run src/relations/path/
 ```
 
-Five files:
+Six files:
 
 - `path-units.test.ts` — the rules that decide what a chain MEANS, one at a time: the
   semantic lattice, every ordered pair of the composition matrix, the endpoint-compatibility
@@ -196,6 +196,10 @@ Five files:
   silently truncating.
 - `path-api.test.ts` — the HTTP route, the bounds endpoint and the Agent tool, including
   that the operator-only traversal knobs are not reachable from `tools/call`.
+- `path-metric-schema.test.ts` — what an acceptance number is allowed to say. Pins that an
+  undefined ratio is `null` rather than 1, and re-derives every ratio in the checked-in
+  `phase2c-live-result.json` from its own TP / FP / FN so the artifact cannot drift from
+  the counts it publishes.
 
 The four negative composition cases are the ones worth reading:
 `package ∘ http` and `http ∘ http` are never a request flow, a static chain is never a
@@ -207,9 +211,16 @@ repository) never produces a symbol-level claim.
 Reuses the Phase 2B.5 workspace — no new setup, no cloning:
 
 ```bash
-TDAI_SERVICE_ID=<instance-id> WS=<ws-id> OTHER_WS=<peer-ws-id> \
+TDAI_SERVICE_ID=<instance-id> WS=<ws-id> OTHER_WS=<peer-ws-id>,<other-peer-ws-id> \
   OUT=/tmp/p2c-eval.json node scripts/acceptance/phase2c-live-eval.mjs
 ```
+
+`OTHER_WS` is a comma-separated list, and passing more than one peer is not optional
+decoration. Two of the six isolation checks only exist when a peer supplies the repository
+they need: a peer that SHARES a repository with `WS` produces the "composes only its own
+relations" checks, and a peer holding a repository `WS` does **not** hold produces the
+"refused as an endpoint" check. Pass a single subset peer and the run silently records five
+checks instead of six — it does not fail, so the count is worth reading.
 
 Paths have no external oracle — nobody publishes "the set of two-hop dependency paths in the
 Express ecosystem" — so the oracle is an **independent re-implementation** of the composition
@@ -259,5 +270,26 @@ Two limits the artifact records rather than hides: the live Express graph is **a
 cycle handling is measured on the authored fixture and the live run only proves termination;
 and the live workspace holds **zero** `http_call` relations, so `request_flow` and every rule
 involving HTTP is measured on the authored fixture and on the real Phase 2B pipeline instead.
+
+Both limits reach the JSON as data rather than as prose. A semantic with no instance in the
+dataset is written as
+
+```json
+{ "measurable": false, "tp": 0, "fp": 0, "fn": 0,
+  "precision": null, "recall": null, "f1": null, "reason": "..." }
+```
+
+and never as `precision: 1`. An empty dataset is not a perfect measured result: precision is
+undefined when nothing was predicted, recall is undefined when there is no ground truth, and
+defaulting either to 1 reports a category as measured and flawless when it was never measured
+at all. `path-metric-schema.test.ts` pins both the arithmetic and the checked-in artifact, so
+neither a generator change nor a hand-edited JSON can put the 1 back.
+
+The artifact also names its commits separately — `provenance.code_commit` (the last commit
+that changed production path code), `provenance.validated_source_commit` (the tree the run
+was made from) and `artifact_commit: null` (unknowable at write time) — plus a `deployment`
+block recording the Hub image the numbers came from and whether it was hot-patched. Pass
+`HUB_IMAGE` / `HUB_IMAGE_ID` / `HUB_IMAGE_ARCH` / `HUB_IMAGE_BUILT_FROM_SOURCE` /
+`HUB_HOT_PATCHED` / `HUB_IMAGE_NOTE` to `phase2c-live-result.mjs` to fill it in.
 
 The last recorded run is checked in as `phase2c-live-result.json`.

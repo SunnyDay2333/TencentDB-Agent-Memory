@@ -573,6 +573,13 @@ Live 图是无环的（脚本自己测了），所以**环处理是在 authored 
 同理，live 的 12 个仓库里 `http_call` 关系数为 0，所以 `request_flow` 与所有涉及 HTTP 的
 组合规则也只在 authored fixture 与真实 Phase 2B 流水线产出的关系上验证过。
 
+这两条限制现在是**结构化数据，不只是这段说明**。数据集里没有实例的语义，在结果文件中写作
+`measurable: false` + `precision/recall/f1: null` + 一句 `reason`，而不是 `precision: 1`：
+空数据集不等于满分——没有预测时 precision 无定义，没有 ground truth 时 recall 无定义，
+把任一项默认成 1，等于把"没测"报成"测了且完美"。真正有 ground truth 的指标（authored
+19/19、live static 547/547）一个都没动。`src/relations/path/path-metric-schema.test.ts`
+同时钉住这套算术和已入库的 `phase2c-live-result.json`。
+
 详见 `PHASE_2C_DELIVERY_REPORT.md` 与 `scripts/acceptance/phase2c-live-result.json`。
 
 ### 代码检索服务端配置

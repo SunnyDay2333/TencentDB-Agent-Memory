@@ -459,8 +459,8 @@ Per semantic:
 ```text
                      authored                      live
 static_dependency    P=1.000 R=1.000 TP=16         P=1.000 R=1.000 TP=547
-graph_connectivity   P=1.000 R=1.000 TP=2          no instance exists live
-request_flow         P=1.000 R=1.000 TP=1          NOT MEASURABLE LIVE
+graph_connectivity   P=1.000 R=1.000 TP=2          P=null  R=null  TP=0   measurable=false
+request_flow         P=1.000 R=1.000 TP=1          P=null  R=null  TP=0   measurable=false
 ```
 
 **`request_flow` live: NOT MEASURABLE.** The live workspace holds **zero** `http_call`
@@ -468,6 +468,49 @@ relations, so no `request_flow` path can exist in it. This is recorded as unmeas
 than reported as 1.000 over an empty set, and rather than manufacturing an HTTP dataset to
 make the row look complete. It is measured on the authored fixture and on the real Phase 2B
 pipeline instead.
+
+**The artifact used to disagree with that paragraph, and now does not.** The prose above was
+right from the first draft; `phase2c-live-result.json` was not. It recorded
+
+```json
+"request_flow": { "tp": 0, "fp": 0, "fn": 0, "precision": 1, "recall": 1, "f1": 1 }
+```
+
+because the arithmetic defaulted an undefined ratio to 1 — `tp + fp === 0 ? 1 : …`. Nothing
+was wrong with the composition rules; the reporting was wrong, and it was wrong in the
+direction that flatters. A reader who trusted the machine-readable file over the prose would
+have concluded that the hardest semantic in the phase had been measured live and found
+flawless. It had not been measured at all. `graph_connectivity` carried the same false 1.000
+for the same reason.
+
+The rule now, in the generators and pinned by test: **an empty dataset is not a perfect
+measured result.** Precision is undefined when nothing was predicted; recall is undefined
+when there is no ground truth; an undefined ratio is written as `null`, never as 1, and the
+category says so about itself:
+
+```json
+"request_flow": {
+  "measurable": false, "tp": 0, "fp": 0, "fn": 0,
+  "precision": null, "recall": null, "f1": null,
+  "reason": "No live request_flow ground-truth instances exist in this workspace: it holds
+             0 http_call relations, so no request_flow path can exist here. Measured on the
+             authored fixture and on relations the real Phase 2B pipeline discovers instead.",
+  "measured_instead_in": ["path-acceptance.e2e.test.ts", "path-pipeline.e2e.test.ts"]
+}
+```
+
+Note what did **not** change. `tp + fp === 0` and `tp + fn === 0` are different conditions
+and are now treated differently: a category that predicted nothing while ground truth existed
+gets `precision: null` but a real `recall: 0`, and a category that returned paths where none
+were expected gets a real `precision: 0` but `recall: null`. Each keeps the number that
+punishes it and drops only the one that has no denominator. Every measured figure in this
+report — authored 19/19, live 547/547 static — is untouched, because every one of them has
+ground truth behind it.
+
+`path-metric-schema.test.ts` guards both halves: the arithmetic, on all four boundary cases,
+and the checked-in artifact, by re-deriving every ratio it publishes from its own TP / FP / FN
+and requiring a `reason` on anything unmeasurable. A hand-edited JSON fails it as surely as a
+generator regression does.
 
 **False semantic upgrades: 0 / 0.** Counted separately in both layers, because a raw
 precision figure would hide the one error that matters most — a `graph_connectivity` chain
@@ -600,12 +643,42 @@ a repository of no workspace at all                             → 404
 **MCP stdio**: 19 tools, 7 `workspace_` tools, schema and enums matching the server, five
 calls green including a deliberately empty one.
 
-**Not done this round:** the container image was **not** rebuilt from the Phase 2C commit.
-Two attempts failed because the buildkit builder cannot reach `deb.debian.org` in this
-environment (`apt-get update` exit 100 at ~1.5 kB/s, while the host reaches the same mirror
-at 288 kB/s). The live figures above were produced against the Phase 2C bundle running
-inside the real Hub container, md5-verified in place. Recorded as P2 debt; it is a release
-step, not a correctness one.
+**The container image, and how the figures above were produced.** The first Phase 2C live
+run could not use a canonical image: two builds failed because the buildkit builder could not
+reach `deb.debian.org` (`apt-get update` exit 100 at ~1.5 kB/s, while the host reached the
+same mirror at 288 kB/s). Those figures came from the Phase 2C bundle hot-patched into the
+running Hub container and md5-verified in place, and the artifact said so.
+
+**That debt is now closed.** The network recovered — `apt-get update` inside the same
+buildkit builder now completes in 4 s at 3.7 MB/s — and the image was rebuilt from source
+through the normal recipe, deployed, and re-measured:
+
+```text
+recipe    deploy/panel-knowledge-combined/publish.sh   (PUSH=0, LOAD_PLATFORM=linux/arm64)
+image     tencentdb-agent-memory-local/memory-hub:2.0.1-beta.2-phase2c
+id        sha256:f35573797bd91d1d028b85c3f0c0e36b00036d8e7648459f4fc99e864097be13
+arch      arm64
+hot patch none — src/relations/path/ is compiled into dist/server.mjs and dist/mcp/server.mjs
+```
+
+Every live number in this report was then re-recorded against that image, and every one of
+them reproduced:
+
+| smoke test | result on the canonical image |
+| --- | --- |
+| relation path API | 284 queries, 547 paths, **P = R = F1 = 1.000**, 0 false semantic upgrades, 0 evidence / cycle / granularity / coverage problems |
+| workspace isolation | 6/6, including the shared repository and both 404 refusals |
+| `tools/list` + `tools/call` | path tool advertised; 4 filtered calls, all `scope: workspace`, no debug leak |
+| MCP stdio path tool | 19 tools, 7 `workspace_` tools, 5 calls green, coverage on every one |
+| Phase 2B live regression | **18/18** against the recorded artifact |
+| Phase 2A live regression | Recall@1 1.000, Recall@3 1.000, evidence hit 100% — identical |
+| Phase 1 live regression | Recall@1 0.833, Recall@3 1.000, routed `tools/call` opened 2/22 — identical |
+
+The image is local-only and deliberately not pushed; the tag it replaced is preserved as
+`…:2.0.1-beta.2-local-prephase2c`, and the hot-patched container was snapshotted to
+`…:2.0.1-beta.2-hotpatch-p2c-rescue` before the swap, so the pre-rebuild state is still
+reproducible. The deployed tag, id, architecture and `hot_patched: false` are recorded in the
+`deployment` block of `phase2c-live-result.json`.
 
 ---
 
@@ -643,13 +716,18 @@ memoised, so nothing can go stale.
 | suite | result |
 | --- | --- |
 | MemoryKnowledge `npx tsc --noEmit` | clean |
-| MemoryKnowledge `npm test` | **567 passed / 9 skipped** (33 files passed, 1 skipped); the five new `src/relations/path/` suites contribute 98 of them |
+| MemoryKnowledge `npm test` | **583 passed / 9 skipped** (34 files passed, 1 skipped); the six `src/relations/path/` suites contribute 114 of them |
 | MemoryKnowledge `npm run build` | clean, 13 files |
 | MemoryCore `npm test` / `npm run build` | **37 passed** / clean |
 | MemoryPanel `npx tsc --noEmit` / `npm test` / `npm run build` | clean / **29 passed** / clean |
 | MemoryProxy `npx tsc --noEmit` / `npm test` | clean / **30 passed** |
 
 The 9 skips are the pre-existing live-LLM reranker tests, which need a provider key.
+
+The count rose from 567 to 583 in the final housekeeping round: `path-metric-schema.test.ts`
+adds 16 tests over the metric schema and the checked-in artifact. No existing test was
+weakened to accommodate it — `path-acceptance.e2e.test.ts` gained assertions instead, so that
+a semantic silently losing its authored ground truth now fails rather than printing 1.000.
 
 Three existing tests were updated because the surface genuinely changed: the OpenAPI path
 list (22 → 24 workspace endpoints), the workspace tool list (6 → 7 tools) and the MCP
@@ -663,7 +741,10 @@ workspace tool count (6 → 7).
 | **Phase 2A** | live cross-repository code retrieval, `ws-86dpprsj`, 10 repositories | Recall@1 **1.000**, Recall@3 **1.000**, evidence hit **100%**, routing fallback 8.3%, partial 0% — identical to the recorded baseline |
 | **Phase 1** | live wiki retrieval, `ws-9ygkwtcy`, 22 repositories, real ingest + real LLM rerank | Recall@1 **0.833**, Recall@3 **1.000**, evidence from the expected repository **100%**, routing fallback 0%, partial 0%; routed `tools/call` opened 2/22 against an exhaustive baseline of 22/22 — matching the recorded baseline |
 
-All three reproduce their recorded numbers exactly under the Phase 2C bundle.
+All three reproduce their recorded numbers exactly — first under the hot-patched Phase 2C
+bundle, and again under the canonical rebuilt image (§17). The Phase 2C live run itself was
+re-recorded on the canonical image with identical results: 12 repositories, 57 relations, 51
+edges, 284 queries, 547 paths, 210 no-path answers, 6/6 isolation, 0 problems of any kind.
 
 ---
 
@@ -689,9 +770,13 @@ No correctness or security issue was left open.
 
 ### P2
 
-4. **The container image was not rebuilt from the Phase 2C commit** — the buildkit builder
-   cannot reach the Debian archive in this environment. The bundle was deployed into the
-   running Hub and md5-verified in place. A release step, not a correctness one.
+4. ~~**The container image was not rebuilt from the Phase 2C commit.**~~ **Closed.** The
+   builder's network recovered, the image was rebuilt from source through
+   `deploy/panel-knowledge-combined/publish.sh`, deployed, and every live figure in this
+   report re-measured against it — all reproduced. See §17. What remains is not debt but a
+   note: the image is local-only (`…:2.0.1-beta.2-phase2c`, arm64) and has not been pushed to
+   a registry, so "reproducible" currently means "rebuildable from this recipe", not
+   "pullable by digest".
 5. **`pathId` is stable across relation re-materialisation, and is not a durable handle.**
    Paths are derived per query and never stored, so an id cannot be used to re-fetch one.
    It is built from logical edge identities (`repoA>repoB:type`) plus the workspace and the
@@ -711,6 +796,30 @@ No correctness or security issue was left open.
 ---
 
 ## 21. Freeze decision
+
+### What "frozen" names
+
+Four different commits have a claim on the word, and Phase 2B.5 showed what happens when a
+report writes a single unqualified `commit`: a reader cannot tell which tree to build, which
+tree was measured, and which tree merely carries the paperwork. So each is named for what it
+is, and only the first one is a code freeze.
+
+| freeze | commit | what it means |
+| --- | --- | --- |
+| **Production code freeze** | `100c9a9` | the last commit that changed production path code (`MemoryKnowledge/src/relations/path/`, the route, the tool). Build this to get the behaviour every number in this report describes. Nothing after it alters an answer. |
+| **Validation artifact source** | `aea764d` | the tree the live run was executed against. Test files, acceptance scripts and this report differ from `100c9a9`; production source does not, and the artifact records `production_code_clean: true` to say so. |
+| **Artifact commit** | `4088e44` | the commit that carries the regenerated `phase2c-live-result.json`. The artifact itself records `artifact_commit: null`, because a file cannot name the commit that will contain it. |
+| **Final Phase 2C branch freeze** | the tip of `feat/workspace-relation-paths-phase2c` — the commit carrying this document | the end of the phase, paperwork included. No production code changed after `100c9a9`. |
+
+The distinction is not bookkeeping. `100c9a9` is what a Phase 2D branch should be cut from
+if it wants the code; the branch tip is what it should be cut from if it wants the code **and**
+the evidence. They differ by several commits and by no behaviour.
+
+The last row is defined by branch position rather than by a hash on purpose, and it is the
+same reason `artifact_commit` is `null`: a document cannot contain its own commit id without
+either being rewritten afterwards — which changes the id again — or guessing. Resolve it with
+`git rev-parse feat/workspace-relation-paths-phase2c`. Everything a reader needs to *build* or
+*reproduce* is a real hash in the two rows above it.
 
 ### READY FOR NEXT PHASE
 
@@ -737,6 +846,8 @@ No correctness or security issue was left open.
 | Phase 2A regression green | live, identical to baseline |
 | Phase 2B regression green | live, 18/18 against the recorded artifact |
 | no P0 issue | none |
+| built from a canonical image | rebuilt from source, deployed, and every live figure re-measured against it — see §17 |
+| every reported metric measurable or declared unmeasurable | `measurable` + `reason` on every category; no undefined ratio reported as 1.000 |
 
 **What is NOT claimed.** No impact analysis. No change propagation. No blast radius. No
 runtime tracing or data-flow analysis. No proof that any code executed. No multi-hop
@@ -818,10 +929,17 @@ verified relations → composition rules → bounded traversal → evidence-back
 
 ## 23. Machine-readable result
 
-`scripts/acceptance/phase2c-live-result.json` — commit, timestamp, live and authored path
-metrics per semantic, false semantic upgrades, traversal statistics, hop bound, cycle
-capability of the live graph, no-path case, workspace isolation checks, evidence integrity,
-agent tools, MCP results, worked two- and three-hop examples with full evidence, sample
-paths, and the Phase 1 / 2A / 2B live regression numbers.
+`scripts/acceptance/phase2c-live-result.json` — timestamp, **commit provenance** (code /
+validated-source / artifact, plus branch and `production_code_clean`), the **deployment**
+block naming the Hub image the numbers came from and whether it was hot-patched, live and
+authored path metrics per semantic **with `measurable` and a `reason` wherever the dataset
+could not measure a category**, false semantic upgrades, traversal statistics, hop bound,
+cycle capability of the live graph, no-path case, workspace isolation checks, evidence
+integrity, agent tools, MCP results, worked two- and three-hop examples with full evidence,
+sample paths, and the Phase 1 / 2A / 2B live regression numbers.
+
+No metric in it is a placeholder. A category with no ground truth carries `null` and says
+why; a category with ground truth carries a ratio its own TP / FP / FN reproduce, and
+`path-metric-schema.test.ts` checks that on every entry.
 
 Reproduce with the commands in `scripts/acceptance/README.md` §5.
