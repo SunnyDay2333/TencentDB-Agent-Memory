@@ -1,7 +1,24 @@
 {
-  "timestamp": "2026-08-20T16:17:31.654Z",
-  "commit": "2f46a4663a2b94a9f387ae4bfdd2ba87fccc5cb2",
+  "timestamp": "2026-08-21T07:15:10.190Z",
   "phase": "2C",
+  "provenance": {
+    "code_commit": "100c9a99f95c3e6458ba7019a199a1a97b4bebac",
+    "code_commit_subject": "feat(relations): compose verified relations into paths that state what they mean",
+    "validated_source_commit": "aea764de8cc4553015cb3f17ebf05e1e18fc3722",
+    "validated_source_subject": "test(acceptance): re-record the live run from the freeze commit itself",
+    "artifact_commit": null,
+    "artifact_commit_note": "unknowable at write time — this file is generated before the commit that contains it; see PHASE_2C_DELIVERY_REPORT.md §21",
+    "branch": "feat/workspace-relation-paths-phase2c",
+    "production_code_clean": true
+  },
+  "deployment": {
+    "hub_image": "tencentdb-agent-memory-local/memory-hub:2.0.1-beta.2-phase2c",
+    "hub_image_id": "sha256:f35573797bd91d1d028b85c3f0c0e36b00036d8e7648459f4fc99e864097be13",
+    "hub_image_architecture": "arm64",
+    "built_from_source": true,
+    "hot_patched": false,
+    "note": "canonical rebuild via deploy/panel-knowledge-combined/publish.sh (PUSH=0, LOAD_PLATFORM=linux/arm64); no hot patch — the Phase 2C path layer is compiled into the image"
+  },
   "workspace_id": "ws-h61u4o2u",
   "knowledge_base_url": "http://127.0.0.1:8424/v3",
   "workspace_repository_count": 12,
@@ -13,6 +30,7 @@
   "candidate_edge_count": 51,
   "path_metrics": {
     "overall": {
+      "measurable": true,
       "tp": 547,
       "fp": 0,
       "fn": 0,
@@ -22,6 +40,7 @@
       "false_semantic_upgrades": 0
     },
     "static_dependency": {
+      "measurable": true,
       "tp": 547,
       "fp": 0,
       "fn": 0,
@@ -31,23 +50,30 @@
       "false_semantic_upgrades": 0
     },
     "request_flow": {
+      "measurable": false,
       "tp": 0,
       "fp": 0,
       "fn": 0,
-      "precision": 1,
-      "recall": 1,
-      "f1": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null,
       "false_semantic_upgrades": 0,
-      "note": "NOT MEASURABLE LIVE — this workspace contains zero http_call relations, so no request_flow path can exist. Validated on the authored fixture instead."
+      "reason": "No live request_flow ground-truth instances exist in this workspace: it holds 0 http_call relations, so no request_flow path can exist here. Measured on the authored fixture and on relations the real Phase 2B pipeline discovers instead.",
+      "measured_instead_in": [
+        "MemoryKnowledge/src/relations/path/path-acceptance.e2e.test.ts",
+        "MemoryKnowledge/src/relations/path/path-pipeline.e2e.test.ts"
+      ]
     },
     "graph_connectivity": {
+      "measurable": false,
       "tp": 0,
       "fp": 0,
       "fn": 0,
-      "precision": 1,
-      "recall": 1,
-      "f1": 1,
-      "false_semantic_upgrades": 0
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "false_semantic_upgrades": 0,
+      "reason": "No live graph_connectivity ground-truth instances exist in this workspace: every live relation is static, and a chain of static edges never falls to connectivity. Measured on the authored fixture instead."
     },
     "oracle": "an independent enumeration of every simple path, folded through a second copy of the composition matrix",
     "queries_run": 284,
@@ -60,6 +86,7 @@
     "scored_queries": 15,
     "declared_paths": 19,
     "overall": {
+      "measurable": true,
       "tp": 19,
       "fp": 0,
       "fn": 0,
@@ -69,6 +96,7 @@
       "false_semantic_upgrades": 0
     },
     "static_dependency": {
+      "measurable": true,
       "tp": 16,
       "fp": 0,
       "fn": 0,
@@ -78,6 +106,7 @@
       "false_semantic_upgrades": 0
     },
     "request_flow": {
+      "measurable": true,
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -87,6 +116,7 @@
       "false_semantic_upgrades": 0
     },
     "graph_connectivity": {
+      "measurable": true,
       "tp": 2,
       "fp": 0,
       "fn": 0,
@@ -105,7 +135,7 @@
   "traversal": {
     "mean_expanded_edges": 12.137323943661972,
     "max_expanded_edges": 101,
-    "mean_latency_ms": 0.056338028169014086,
+    "mean_latency_ms": 0.09154929577464789,
     "max_latency_ms": 2,
     "max_hops": 3
   },
@@ -715,9 +745,9 @@
       "checks_passed": 18,
       "checks_total": 18,
       "rebuild_latencies_ms": [
-        36,
-        20,
-        39
+        57,
+        26,
+        19
       ]
     },
     "phase_2a_live": {

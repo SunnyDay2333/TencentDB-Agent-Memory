@@ -30,26 +30,114 @@ const outputPath = process.env.OUT || "scripts/acceptance/phase2c-live-result.js
 
 if (!evaluation) throw new Error("the live evaluation report is required — run phase2c-live-eval.mjs first");
 
-const commit = execSync("git rev-parse HEAD", { encoding: "utf-8" }).trim();
+const git = (cmd) => execSync(`git ${cmd}`, { encoding: "utf-8" }).trim();
 
-const summarise = (score) =>
-  score
-    ? {
-        tp: score.tp,
-        fp: score.fp,
-        fn: score.fn,
-        precision: score.precision,
-        recall: score.recall,
-        f1: score.f1,
-        false_semantic_upgrades: score.false_semantic_upgrades ?? score.falseSemanticUpgrades?.length ?? 0,
-        ...(score.note ? { note: score.note } : {}),
-      }
-    : null;
+/**
+ * Which commit is "the" Phase 2C commit? Three different ones, and collapsing them into a
+ * single `commit` field made the artifact ambiguous exactly where a reader needs it to be
+ * precise. So each is named for what it is:
+ *
+ *   code_commit              the last commit that changed production path code — what was
+ *                            actually frozen. Test files and fixtures are excluded, because
+ *                            a commit that only adds a metrics dump does not move the code
+ *                            freeze.
+ *   validated_source_commit  the working tree the live run was made from. This is what the
+ *                            old single `commit` field held.
+ *   artifact_commit          null, and it has to be: this file is written BEFORE the commit
+ *                            that contains it exists. The commit that carries it is named in
+ *                            PHASE_2C_DELIVERY_REPORT.md §21 instead, where it can be
+ *                            written after the fact.
+ *
+ * No git machinery beyond three read-only queries — override any of them with CODE_COMMIT /
+ * VALIDATED_SOURCE_COMMIT if the run is reconstructed from elsewhere.
+ */
+const validatedSourceCommit = process.env.VALIDATED_SOURCE_COMMIT || git("rev-parse HEAD");
+const codeCommit =
+  process.env.CODE_COMMIT ||
+  git(
+    "log -1 --format=%H -- MemoryKnowledge/src/relations/path " +
+      "':(exclude)MemoryKnowledge/src/relations/path/*test*' " +
+      "':(exclude)MemoryKnowledge/src/relations/path/__fixtures__'",
+  );
+const provenance = {
+  code_commit: codeCommit,
+  code_commit_subject: git(`log -1 --format=%s ${codeCommit}`),
+  validated_source_commit: validatedSourceCommit,
+  validated_source_subject: git(`log -1 --format=%s ${validatedSourceCommit}`),
+  artifact_commit: null,
+  artifact_commit_note:
+    "unknowable at write time — this file is generated before the commit that contains it; see PHASE_2C_DELIVERY_REPORT.md §21",
+  branch: process.env.BRANCH || git("rev-parse --abbrev-ref HEAD"),
+  /**
+   * Whether the tree that produced these numbers still matches `code_commit` in the parts
+   * that can change an answer. Docs, acceptance scripts and tests are excluded on purpose:
+   * they are edited in the same round that records the run, and letting them flip this to
+   * false would make the one field that matters permanently useless.
+   */
+  production_code_clean:
+    git("status --porcelain -- MemoryKnowledge/src MemoryPanel/src MemoryCore MemoryProxy")
+      .split("\n")
+      .filter((l) => l.trim() && !/\.test\.ts$|__fixtures__/.test(l)).length === 0,
+};
+
+/**
+ * Where the numbers were actually produced. Phase 2C's first live run was made against a
+ * bundle hot-patched into a running container, because the image could not be rebuilt; an
+ * artifact that does not say which of the two it was cannot be used to reproduce anything.
+ * Passed in rather than shelled out for, so this script keeps no docker dependency.
+ */
+const deployment = {
+  hub_image: process.env.HUB_IMAGE ?? null,
+  hub_image_id: process.env.HUB_IMAGE_ID ?? null,
+  hub_image_architecture: process.env.HUB_IMAGE_ARCH ?? null,
+  built_from_source: process.env.HUB_IMAGE_BUILT_FROM_SOURCE === "1",
+  hot_patched: process.env.HUB_HOT_PATCHED === "1",
+  note: process.env.HUB_IMAGE_NOTE ?? null,
+};
+
+/**
+ * Copy a score through, and re-derive the parts an upstream report may have got wrong.
+ *
+ * `measurable` is recomputed here rather than trusted, because this file is the artifact a
+ * reader quotes: a category with no instance in the dataset must never reach it carrying
+ * precision 1. An empty dataset is not a perfect measured result, and every undefined
+ * metric is written as `null` with a `reason` that says why it is undefined.
+ */
+const summarise = (score, fallbackReason) => {
+  if (!score) return null;
+  const measurable = score.tp + score.fp + score.fn > 0;
+  // Derived from the counts, not copied from the input. A ratio a reader can check against
+  // the TP / FP / FN printed beside it is worth more than one this file took on trust, and
+  // it means a stale upstream number cannot survive into the artifact.
+  const precision = score.tp + score.fp === 0 ? null : score.tp / (score.tp + score.fp);
+  const recall = score.tp + score.fn === 0 ? null : score.tp / (score.tp + score.fn);
+  const f1 =
+    precision === null || recall === null
+      ? null
+      : precision + recall === 0
+        ? 0
+        : (2 * precision * recall) / (precision + recall);
+  return {
+    measurable,
+    tp: score.tp,
+    fp: score.fp,
+    fn: score.fn,
+    precision,
+    recall,
+    f1,
+    false_semantic_upgrades: score.false_semantic_upgrades ?? score.falseSemanticUpgrades?.length ?? 0,
+    ...(measurable
+      ? {}
+      : { reason: score.reason ?? fallbackReason ?? "No ground-truth instances of this category exist in this dataset." }),
+    ...(score.measured_instead_in ? { measured_instead_in: score.measured_instead_in } : {}),
+  };
+};
 
 const result = {
   timestamp: new Date().toISOString(),
-  commit,
   phase: "2C",
+  provenance,
+  deployment,
   workspace_id: evaluation.workspace_id,
   knowledge_base_url: evaluation.knowledge_base_url,
 
@@ -191,9 +279,31 @@ const result = {
 
 writeFileSync(outputPath, `${JSON.stringify(result, null, 2)}\n`);
 console.log(`written to ${outputPath}`);
+
+const num = (v) => (v === null || v === undefined ? "n/a" : v.toFixed(3));
+const overall = result.path_metrics.overall;
 console.log(
-  `overall P=${result.path_metrics.overall.precision.toFixed(3)} ` +
-    `R=${result.path_metrics.overall.recall.toFixed(3)} ` +
-    `upgrades=${result.path_metrics.overall.false_semantic_upgrades} ` +
+  `overall P=${num(overall.precision)} R=${num(overall.recall)} ` +
+    `upgrades=${overall.false_semantic_upgrades} ` +
     `isolation=${result.workspace_isolation_passed} mcp=${result.mcp?.passed}`,
+);
+
+// Say out loud which categories the dataset could not measure, so a run that produced
+// nothing measurable cannot be mistaken for a run that produced perfect numbers.
+const unmeasurable = ["overall", "static_dependency", "request_flow", "graph_connectivity"].filter(
+  (k) => result.path_metrics[k] && !result.path_metrics[k].measurable,
+);
+console.log(
+  unmeasurable.length === 0
+    ? "every path semantic had live ground truth"
+    : `NOT MEASURABLE on this dataset: ${unmeasurable.join(", ")} (recorded as null, not as 1)`,
+);
+console.log(
+  `provenance: code=${provenance.code_commit.slice(0, 7)} ` +
+    `validated_source=${provenance.validated_source_commit.slice(0, 7)} ` +
+    `branch=${provenance.branch} production_code_clean=${provenance.production_code_clean}`,
+);
+console.log(
+  `deployment: image=${deployment.hub_image ?? "unrecorded"} ` +
+    `built_from_source=${deployment.built_from_source} hot_patched=${deployment.hot_patched}`,
 );

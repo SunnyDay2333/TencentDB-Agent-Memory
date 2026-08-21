@@ -376,35 +376,69 @@ for (const type of ["package_dependency", "import_dependency"]) {
   }
 }
 
-const finalise = (s) => {
-  const precision = s.tp + s.fp === 0 ? 1 : s.tp / (s.tp + s.fp);
-  const recall = s.tp + s.fn === 0 ? 1 : s.tp / (s.tp + s.fn);
+/**
+ * Turn counts into a score, and REFUSE to invent one that the dataset cannot support.
+ *
+ * An empty dataset is not a perfect result. When nothing was predicted, precision has no
+ * value — not 1. When there is no ground truth, recall has no value — not 1. Defaulting
+ * either to 1 turns "we could not measure this here" into "we measured this and it was
+ * flawless", which is the single most misleading thing an acceptance artifact can say.
+ *
+ * So: an undefined metric is written as `null`, `measurable` states up front whether the
+ * category had any instance at all, and `reason` says why when it did not.
+ */
+const finalise = (s, reason) => {
+  const measurable = s.tp + s.fp + s.fn > 0;
+  const precision = s.tp + s.fp === 0 ? null : s.tp / (s.tp + s.fp);
+  const recall = s.tp + s.fn === 0 ? null : s.tp / (s.tp + s.fn);
+  const f1 =
+    precision === null || recall === null
+      ? null
+      : precision + recall === 0
+        ? 0
+        : (2 * precision * recall) / (precision + recall);
   return {
+    measurable,
     tp: s.tp,
     fp: s.fp,
     fn: s.fn,
     precision,
     recall,
-    f1: precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall),
+    f1,
     false_semantic_upgrades: s.upgrades.length,
+    ...(measurable ? {} : { reason: reason ?? "No ground-truth instances of this category exist in this dataset." }),
     upgrades: s.upgrades.slice(0, 20),
     spurious: s.spurious.slice(0, 20),
     missing: s.missing.slice(0, 20),
   };
 };
 
+const httpRelationCount = relations.filter((r) => r.type === "http_call").length;
+
 report.path_metrics = {
-  overall: finalise(overall),
-  static_dependency: finalise(bySemantic.static_dependency),
+  overall: finalise(overall, "No query in this run produced or expected a single path."),
+  static_dependency: finalise(
+    bySemantic.static_dependency,
+    "No live static_dependency ground-truth instances exist in this workspace.",
+  ),
   request_flow: {
-    ...finalise(bySemantic.request_flow),
-    note:
-      relations.some((r) => r.type === "http_call")
-        ? "measured"
-        : "NOT MEASURABLE LIVE — this workspace contains zero http_call relations, so no " +
-          "request_flow path can exist. Validated on the authored fixture instead.",
+    ...finalise(
+      bySemantic.request_flow,
+      `No live request_flow ground-truth instances exist in this workspace: it holds ${httpRelationCount} http_call relations, so no request_flow path can exist here. Measured on the authored fixture and on relations the real Phase 2B pipeline discovers instead.`,
+    ),
+    ...(httpRelationCount === 0
+      ? {
+          measured_instead_in: [
+            "MemoryKnowledge/src/relations/path/path-acceptance.e2e.test.ts",
+            "MemoryKnowledge/src/relations/path/path-pipeline.e2e.test.ts",
+          ],
+        }
+      : {}),
   },
-  graph_connectivity: finalise(bySemantic.graph_connectivity),
+  graph_connectivity: finalise(
+    bySemantic.graph_connectivity,
+    "No live graph_connectivity ground-truth instances exist in this workspace: every live relation is static, and a chain of static edges never falls to connectivity. Measured on the authored fixture instead.",
+  ),
 };
 
 report.queries_run = queries.length;
@@ -744,10 +778,15 @@ console.log("── Phase 2C live path composition ─────────�
 console.log(`workspace=${WS} repositories=${report.workspace_repository_count} relations=${report.workspace_relation_count} edges=${report.candidate_edge_count}`);
 console.log(`queries=${report.queries_run} paths=${report.paths_returned} no-path answers=${report.no_path_answers}`);
 console.log("");
-console.log(`overall              P=${m.precision.toFixed(3)} R=${m.recall.toFixed(3)} F1=${m.f1.toFixed(3)} TP=${m.tp} FP=${m.fp} FN=${m.fn}`);
+// An unmeasurable metric prints as "n/a", never as a number, so the console says exactly
+// what the artifact says.
+const num = (v) => (v === null || v === undefined ? "  n/a" : v.toFixed(3));
+const line = (name, s) =>
+  `${name.padEnd(20)} P=${num(s.precision)} R=${num(s.recall)} F1=${num(s.f1)} TP=${s.tp} FP=${s.fp} FN=${s.fn}` +
+  (s.measurable ? "" : "  (NOT MEASURABLE on this dataset)");
+console.log(line("overall", m));
 for (const semantic of ["static_dependency", "graph_connectivity", "request_flow"]) {
-  const s = report.path_metrics[semantic];
-  console.log(`${semantic.padEnd(20)} P=${s.precision.toFixed(3)} R=${s.recall.toFixed(3)} F1=${s.f1.toFixed(3)} TP=${s.tp} FP=${s.fp} FN=${s.fn}${s.note ? `  (${s.note.split("—")[0].trim()})` : ""}`);
+  console.log(line(semantic, report.path_metrics[semantic]));
 }
 console.log("");
 console.log(`false semantic upgrades : ${m.false_semantic_upgrades}`);

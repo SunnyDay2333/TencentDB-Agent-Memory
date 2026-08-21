@@ -43,6 +43,7 @@ import {
   NEGATIVE_COMPOSITION_CASES,
   buildFixtureRelations,
   scorePaths,
+  derivePathRatios,
   type GroundTruthQuery,
   type PathScore,
 } from "./__fixtures__/path-system.js";
@@ -138,23 +139,23 @@ function accumulate(into: PathScore, from: PathScore): void {
 }
 
 function finalise(score: PathScore): PathScore {
-  const { tp, fp, fn } = score;
-  score.precision = tp + fp === 0 ? 1 : tp / (tp + fp);
-  score.recall = tp + fn === 0 ? 1 : tp / (tp + fn);
-  score.f1 =
-    score.precision + score.recall === 0
-      ? 0
-      : (2 * score.precision * score.recall) / (score.precision + score.recall);
+  Object.assign(score, derivePathRatios(score));
   return score;
 }
 
+/**
+ * A zeroed accumulator, which is by definition NOT measurable yet: no query has been
+ * folded into it. It starts at `null / null / null` rather than at `1 / 1 / 1`, so a
+ * semantic that never receives an instance still reads as unmeasured at the end.
+ */
 const empty = (): PathScore => ({
+  measurable: false,
   tp: 0,
   fp: 0,
   fn: 0,
-  precision: 1,
-  recall: 1,
-  f1: 1,
+  precision: null,
+  recall: null,
+  f1: null,
   falseSemanticUpgrades: [],
   spurious: [],
   missing: [],
@@ -212,8 +213,10 @@ describe("Phase 2C acceptance — path metrics", () => {
 
     // Printed rather than only asserted: the delivery report quotes these numbers, and
     // a number nobody can reproduce from a test run is not a measurement.
+    const num = (v: number | null) => (v === null ? "  n/a" : v.toFixed(3));
     const line = (name: string, s: PathScore) =>
-      `${name.padEnd(20)} P=${s.precision.toFixed(3)} R=${s.recall.toFixed(3)} F1=${s.f1.toFixed(3)} TP=${s.tp} FP=${s.fp} FN=${s.fn}`;
+      `${name.padEnd(20)} P=${num(s.precision)} R=${num(s.recall)} F1=${num(s.f1)} TP=${s.tp} FP=${s.fp} FN=${s.fn}` +
+      (s.measurable ? "" : "  (NOT MEASURABLE on this dataset)");
     console.log(`\n${line("overall", overall)}`);
     for (const [semantic, score] of Object.entries(bySemantic)) console.log(line(semantic, score));
     console.log(`false semantic upgrades: ${overall.falseSemanticUpgrades.length}`);
@@ -244,8 +247,18 @@ describe("Phase 2C acceptance — path metrics", () => {
     expect(overall.falseSemanticUpgrades).toEqual([]);
     expect(overall.spurious).toEqual([]);
     expect(overall.missing).toEqual([]);
+    expect(overall.measurable).toBe(true);
     expect(overall.precision).toBe(1);
     expect(overall.recall).toBe(1);
+    // The authored fixture is the dataset that CAN measure all three semantics — it is
+    // the reason the live gap is acceptable. If one of them ever stops having ground
+    // truth here, its score becomes unmeasurable and the phase loses its only
+    // measurement of it, so that has to fail loudly rather than print 1.000.
+    for (const [semantic, score] of Object.entries(bySemantic)) {
+      expect(score.measurable, `${semantic} has no authored ground truth`).toBe(true);
+      expect(score.precision, `${semantic} precision`).not.toBeNull();
+      expect(score.recall, `${semantic} recall`).not.toBeNull();
+    }
     // Every declared path was returned, and nothing else was.
     const declared = GROUND_TRUTH_QUERIES.reduce((n, q) => n + q.expected.length, 0);
     expect(overall.tp).toBe(declared);

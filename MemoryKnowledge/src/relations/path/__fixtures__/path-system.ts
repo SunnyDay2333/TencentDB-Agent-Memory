@@ -755,16 +755,54 @@ export function buildFixtureRelations(input: {
 // ═══════════════════════════════════════════════════════════════════════
 
 export interface PathScore {
+  /**
+   * Whether this category had ANY instance — expected or returned — in the dataset.
+   *
+   * `false` means the dataset cannot say anything about it. An empty dataset is not a
+   * perfect result, so the three ratios below are `null` rather than 1 when they are
+   * undefined, and a reader who wants a number has to notice they did not get one.
+   */
+  measurable: boolean;
   tp: number;
   fp: number;
   fn: number;
-  precision: number;
-  recall: number;
-  f1: number;
+  /** `null` when nothing was predicted — precision over an empty prediction set is undefined. */
+  precision: number | null;
+  /** `null` when there is no ground truth — recall over an empty expected set is undefined. */
+  recall: number | null;
+  /** `null` when either input to it is `null`. */
+  f1: number | null;
   /** Predicted paths whose chain was expected but whose semantic is STRONGER. */
   falseSemanticUpgrades: string[];
   spurious: string[];
   missing: string[];
+}
+
+/**
+ * Turn counts into ratios, refusing to invent one the counts cannot support.
+ *
+ * `tp + fp === 0` means nothing was predicted, so precision has no value — not 1.
+ * `tp + fn === 0` means there was nothing to find, so recall has no value — not 1.
+ * Defaulting either to 1 reports "measured, and flawless" for a category that was never
+ * measured at all, which is the way an acceptance artifact lies without stating a
+ * falsehood. Shared by the per-query scorer and by the accumulator that sums them.
+ */
+export function derivePathRatios(counts: { tp: number; fp: number; fn: number }): {
+  measurable: boolean;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+} {
+  const { tp, fp, fn } = counts;
+  const precision = tp + fp === 0 ? null : tp / (tp + fp);
+  const recall = tp + fn === 0 ? null : tp / (tp + fn);
+  const f1 =
+    precision === null || recall === null
+      ? null
+      : precision + recall === 0
+        ? 0
+        : (2 * precision * recall) / (precision + recall);
+  return { measurable: tp + fp + fn > 0, precision, recall, f1 };
 }
 
 const SPECIFICITY: Record<WorkspacePathSemantic, number> = {
@@ -813,9 +851,14 @@ export function scorePaths(
   const tp = [...predictedKeys].filter((k) => expectedKeys.has(k)).length;
   const fp = spurious.length;
   const fn = missing.length;
-  const precision = tp + fp === 0 ? 1 : tp / (tp + fp);
-  const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
-  const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
 
-  return { tp, fp, fn, precision, recall, f1, falseSemanticUpgrades, spurious, missing };
+  return {
+    ...derivePathRatios({ tp, fp, fn }),
+    tp,
+    fp,
+    fn,
+    falseSemanticUpgrades,
+    spurious,
+    missing,
+  };
 }
