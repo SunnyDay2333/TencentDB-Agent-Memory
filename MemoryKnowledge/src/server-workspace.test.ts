@@ -191,7 +191,10 @@ describe("Agent self-discovery through the real server", () => {
     expect(res.body.data.type).toBe("workspace");
     // Read-only, and no management verb. `find_cross_repository_relations` READS the
     // relation graph; rebuilding it is control-plane and deliberately absent.
+    // `analyze_cross_repository_impact` (Phase 2D) is read-only in the same sense: it
+    // derives an answer per call and stores nothing.
     expect(res.body.data.tools.map((t: any) => t.name).sort()).toEqual([
+      "analyze_cross_repository_impact",
       "code_callees",
       "code_callers",
       "find_cross_repository_paths",

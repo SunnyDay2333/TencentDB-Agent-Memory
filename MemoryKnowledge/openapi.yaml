@@ -1641,6 +1641,107 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /workspace/impact/analyze:
+    post:
+      tags: [Workspace]
+      summary: Propagate a typed change across verified cross-repository relations
+      description: |
+        Given a change with a TYPE, returns the repositories it may propagate to, each with
+        every hop's relation, evidence and the rule that licensed it.
+
+        The governing rule, and the reason this is a separate endpoint rather than a flag on
+        path composition:
+
+        ```
+        reachable  !=  affected
+        ```
+
+        A repository is reported only when the evidence on the traversed edge NAMES the
+        thing that changed — the imported symbol is the removed symbol, the served route is
+        the removed route, the declared package is the changed package. Connectivity alone
+        propagates nothing.
+
+        That is why `change_type` is required and why `repository_changed` is rejected by
+        name: an untyped "something in B changed" can only be answered by walking every
+        edge, which is reachability. A field that has no meaning for the given type (say
+        `symbol` with `http_endpoint_removed`) is a 400, not an ignored field.
+
+        **Impact travels AGAINST the stored relation arrow.** `A --package_dependency--> B`
+        means A depends on B, so a change in B may reach A and never the reverse. There is
+        no forward propagation over `http_call` at all: nothing on that edge records what
+        the server's handler consumes, so a change at the client cannot be evaluated.
+
+        Each result carries a `level` describing PROPAGATION STATUS, not severity:
+
+        | level | means |
+        | --- | --- |
+        | `direct` | one hop, and the edge's evidence names the changed symbol / route / package |
+        | `transitive` | two or more static hops — the target's build closure contains the changed code. This does NOT establish that the target uses it |
+        | `potential` | the edge is real but cannot name what changed: an import that resolved to no symbol, or a contract change with no schema indexed |
+
+        A `potential` hop never licenses a further hop, and a chain that has crossed a
+        runtime edge may not be extended: `static` composed with `request` is
+        `graph_connectivity` under the Phase 2C matrix, which licenses no impact.
+
+        Impacts are DERIVED per request. Nothing is stored — no impact table and no cache —
+        so a rebuild, an unbind or a re-index changes the next answer with no invalidation.
+
+        `confidence` is
+        `min(edge confidences) x rule x change_specificity x hop_penalty^(hops-1)`, and
+        `confidence_basis` publishes every term so the arithmetic is reproducible by hand.
+        It falls faster than a path's confidence because each hop adds a
+        use-the-changed-thing assumption the path never made.
+
+        **Read `coverage` before concluding anything from `found`.** `found: false` means
+        only that no verified impact exists in the currently indexed static relation graph.
+        It is NEVER evidence that the change is safe, and this API has no `safe` verdict by
+        design: there is no field a false safety claim could be written into.
+      operationId: analyzeWorkspaceCrossRepositoryImpact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceImpactAnalyzeRequest'
+      responses:
+        '200':
+          description: "Success (including `found: false`)"
+        '400':
+          description: "Bad id namespace, unknown/unimplemented change_type, a missing required field for that type, or a field that has no meaning for it"
+        '404':
+          description: "Workspace not found, or the changed repository is not a member of it"
+        '503':
+          description: "Impact analysis is not wired on this deployment"
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
+  /workspace/impact/bounds:
+    post:
+      tags: [Workspace]
+      summary: Server-side bounds and the impact propagation matrix
+      description: |
+        The defaults and hard maxima the impact endpoint enforces, the implemented change
+        types and levels, and the full propagation matrix — every (change type, relation
+        type) pair with whether it may propagate and which rule handles it.
+
+        The matrix is RENDERED FROM THE RULES rather than transcribed, so it cannot drift
+        away from what the engine does. Reading it is the fastest way to see which questions
+        this build can answer and which it refuses.
+      operationId: getWorkspaceImpactBounds
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: "Missing tenant header"
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+
   /workspace/wiki/search:
     post:
       tags: [Workspace]
@@ -2190,6 +2291,116 @@ components:
         - graph_connectivity
         - static_dependency
         - request_flow
+
+    ChangeType:
+      type: string
+      description: >-
+        The kinds of change this build propagates. `package_version_changed` and
+        `repository_changed` are modelled in the domain but NOT implemented — the first
+        because semver satisfaction is never evaluated, the second because it is the
+        untyped input this layer exists to refuse — and both are rejected with a message
+        naming this set.
+      enum:
+        - symbol_removed
+        - symbol_signature_changed
+        - package_api_changed
+        - http_endpoint_removed
+        - http_endpoint_changed
+        - http_contract_changed
+        - file_changed
+
+    ImpactLevel:
+      type: string
+      description: >-
+        How the impact reached the repository. PROPAGATION STATUS, not severity — nothing
+        here says how bad the impact is, and this layer has no way to know that.
+      enum: [direct, transitive, potential]
+
+    WorkspaceImpactAnalyzeRequest:
+      type: object
+      required: [workspace_id, repository_id, change_type]
+      properties:
+        workspace_id:
+          type: string
+          pattern: "^ws-[0-9a-z]{8}$"
+        repository_id:
+          type: string
+          pattern: "^repo-[0-9a-z]{8}$"
+          description: "The repository the change happened IN. Must be a member of this workspace."
+        change_type:
+          $ref: '#/components/schemas/ChangeType'
+        symbol:
+          type: string
+          description: "Required for `symbol_removed` and `symbol_signature_changed`."
+        qualified_name:
+          type: string
+          description: "Optional: disambiguates two exports sharing a short name."
+        file:
+          type: string
+          description: "Required for `file_changed`. Repository-relative path."
+        http_method:
+          type: string
+          enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]
+          description: "Required for every `http_*` change. Case-insensitive on input."
+        http_path:
+          type: string
+          description: >-
+            Required for every `http_*` change. The path as SERVED, mount prefix included.
+            Parameter names are not part of a route's identity, so `/users/:id` and
+            `/users/:userId` match.
+        package_name:
+          type: string
+          description: >-
+            Optional for `package_api_changed`: narrows the match to one package name.
+            Omitted means "whatever package the changed repository publishes".
+        description:
+          type: string
+          description: >-
+            Human-facing only. Never parsed, never matched against evidence, and never part
+            of an impact's identity.
+        levels:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/ImpactLevel'
+          description: "Optional: keep only results at these levels."
+        relation_types:
+          type: array
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/CrossRepositoryRelationType'
+          description: "Optional: only let these relation types carry the change."
+        max_hops:
+          type: integer
+          default: 3
+          minimum: 1
+          maximum: 5
+          description: "Clamped server-side. 5 is a hard maximum, not a suggestion."
+        max_results:
+          type: integer
+          default: 50
+          minimum: 1
+          maximum: 500
+        limit:
+          type: integer
+          description: "Alias for `max_results`."
+        min_confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: "Prunes during traversal, not after."
+        max_expansions:
+          type: integer
+          description: "Operator affordance. Not exposed on the Agent or MCP surfaces."
+        timeout_ms:
+          type: integer
+          description: "Operator affordance. Not exposed on the Agent or MCP surfaces."
+        debug:
+          type: boolean
+          description: >-
+            Operator affordance: returns the propagations the rules considered and declined.
+            Deliberately NOT exposed to the Agent or MCP surfaces — a list of rejected
+            repositories reads like a list of maybes.
 
     WorkspaceRelationPathRequest:
       type: object

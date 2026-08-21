@@ -52,6 +52,7 @@ import {
   SqliteWorkspaceRelationStore,
   WorkspaceRelationSearchService,
   WorkspacePathSearchService,
+  WorkspaceImpactAnalysisService,
 } from "./relations/index.js";
 
 const log = createLogger("knowledge-module");
@@ -103,6 +104,12 @@ export interface KnowledgeModule {
    * query. Reads the same relation store; writes nothing and stores no paths.
    */
   pathSearch: WorkspacePathSearchService;
+  /**
+   * Phase 2D: propagates a typed change across verified relations, derived per query.
+   * Reads the same relation store; writes nothing and stores no impacts — so a rebuild,
+   * an unbind or a sync changes the next answer with no invalidation step.
+   */
+  impactAnalysis: WorkspaceImpactAnalysisService;
   /** Repository routing profiles — the only writer of the profile / FTS tables. */
   repositoryProfileService: RepositoryProfileService;
   /** Resolved retrieval configuration (exposed so admin routes can report it). */
@@ -410,6 +417,10 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     workspaceService,
     relationStore,
   });
+  const impactAnalysis = new WorkspaceImpactAnalysisService({
+    workspaceService,
+    relationStore,
+  });
 
   // Restart recovery: mark interrupted tasks as failed
   const interrupted = store.markInterruptedAsFailed();
@@ -501,6 +512,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
     relationManager,
     relationSearch,
     pathSearch,
+    impactAnalysis,
     repositoryProfileService,
     retrievalConfig,
     instancePool,

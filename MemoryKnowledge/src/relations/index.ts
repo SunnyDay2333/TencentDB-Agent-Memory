@@ -133,3 +133,6 @@ export type {
 
 // ── Phase 2C: path semantics and relation composition ──
 export * from "./path/index.js";
+
+// ── Phase 2D: impact semantics and change propagation ──
+export * from "./impact/index.js";

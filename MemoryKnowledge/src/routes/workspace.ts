@@ -7,6 +7,7 @@
  * Query      (4): wiki/search + code/search / code/callers / code/callees
  * Relations  (3): relations/rebuild / relations/search / relations/graph
  * Paths      (1): relations/paths                                    (Phase 2C)
+ * Impact     (2): impact/analyze / impact/bounds                     (Phase 2D)
  *
  * The relation endpoints are the only place this service states a fact that CROSSES a
  * repository boundary. Everything else — including code/callers and code/callees — is
@@ -47,6 +48,7 @@ import type {
   CrossRepositoryRelationManager,
   WorkspaceRelationSearchService,
   WorkspacePathSearchService,
+  WorkspaceImpactAnalysisService,
   CrossRepositoryRelationType,
   WorkspacePathSemantic,
 } from "../relations/index.js";
@@ -56,6 +58,12 @@ import {
   PHASE_2B_RELATION_TYPES,
   PHASE_2C_PATH_SEMANTICS,
   PATH_BOUNDS,
+  PHASE_2D_CHANGE_TYPES,
+  IMPACT_BOUNDS,
+  IMPACT_LEVELS,
+  isImpactLevel,
+  impactPropagationMatrix,
+  validateChangeDescriptor,
 } from "../relations/index.js";
 import {
   extractIdFields,
@@ -92,6 +100,11 @@ export interface WorkspaceRouteDeps {
    * paths; without it `relations/paths` answers 503 rather than pretending.
    */
   pathSearch?: WorkspacePathSearchService;
+  /**
+   * Optional for the same reason as the ones above. Phase 2D propagates typed changes
+   * across relations; without it `impact/analyze` answers 503 rather than pretending.
+   */
+  impactAnalysis?: WorkspaceImpactAnalysisService;
   /**
    * Public base URL (already includes the API prefix, e.g. `http://host:8421/v3`).
    * Persisted as the Workspace's `service_url` on create so the control plane can
@@ -202,6 +215,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
     relationManager,
     relationSearch,
     pathSearch,
+    impactAnalysis,
     publicBaseUrl,
   } = deps;
 
@@ -611,6 +625,141 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps): Hono {
         },
         supported_path_semantics: PHASE_2C_PATH_SEMANTICS,
         supported_relation_types: PHASE_2B_RELATION_TYPES,
+      }),
+    );
+  });
+
+  // ═══════════════════ Impact (Phase 2D) ═══════════════════
+
+  /**
+   * Propagate a TYPED change across verified relations.
+   *
+   * Derived per request — there is no impact table, for the same reason there is no path
+   * table. An impact disappears the moment the relation under it does, so rebuild, unbind
+   * and re-index need no invalidation.
+   *
+   * Two things this endpoint refuses, both deliberate:
+   *
+   *   - **An untyped change.** `change_type` is required and `repository_changed` is
+   *     rejected by name. "Something in B changed" can only be answered by walking every
+   *     edge, which is reachability, not impact.
+   *   - **A field that has no meaning for the type.** Sending `symbol` with
+   *     `http_endpoint_removed` is a 400, not a silently ignored field, because ignoring
+   *     it answers a question the caller did not ask.
+   *
+   * The response ALWAYS carries `coverage`, whether or not an impact was found. Without it
+   * a caller cannot tell "no verified impact in the indexed graph" from "this change is
+   * safe", and only the first of those is a thing this service can know.
+   */
+  app.post("/impact/analyze", async (c) => {
+    if (!impactAnalysis) {
+      return c.json(wrapError(503, "cross-repository impact analysis is not available"), 503);
+    }
+    const parsed = await readRelationRequest(c);
+    if (!parsed.ok) return parsed.response;
+    const { body } = parsed;
+
+    const repositoryId = body.repository_id;
+    if (typeof repositoryId !== "string" || !isValidIdSegment(repositoryId)) {
+      return c.json(wrapError(400, "repository_id is required"), 400);
+    }
+    if (!isWorkspaceRepositoryId(repositoryId)) return badPrefix("repository_id", "repo-");
+
+    // One validator for the whole descriptor, so a caller gets every problem at once
+    // rather than discovering them one request at a time.
+    const validation = validateChangeDescriptor({
+      workspaceId: parsed.workspaceId,
+      repositoryId,
+      changeType: body.change_type,
+      symbol: body.symbol,
+      qualifiedName: body.qualified_name,
+      file: body.file,
+      httpMethod: body.http_method,
+      httpPath: body.http_path,
+      packageName: body.package_name,
+      description: body.description,
+    });
+    if (!validation.ok) {
+      return c.json(
+        wrapError(400, validation.problems.map((p) => `${p.field}: ${p.message}`).join("; ")),
+        400,
+      );
+    }
+
+    let levels: typeof IMPACT_LEVELS[number][] | undefined;
+    const rawLevels = body.levels ?? (body.level !== undefined ? [body.level] : undefined);
+    if (rawLevels !== undefined) {
+      if (!Array.isArray(rawLevels)) {
+        return c.json(wrapError(400, "levels must be string[]"), 400);
+      }
+      const invalid = rawLevels.filter((v) => !isImpactLevel(v));
+      if (invalid.length > 0) {
+        return c.json(
+          wrapError(
+            400,
+            `unknown impact level: ${invalid.join(", ")}. Supported: ${IMPACT_LEVELS.join(", ")}`,
+          ),
+          400,
+        );
+      }
+      levels = rawLevels as typeof IMPACT_LEVELS[number][];
+    }
+
+    // Every bound is clamped in the engine; the route only forwards. A caller may lower a
+    // limit and can never raise one past its hard maximum.
+    const outcome = impactAnalysis.analyze({
+      serviceId: parsed.serviceId,
+      change: validation.change,
+      ...(parsed.relationTypes ? { relationTypes: parsed.relationTypes } : {}),
+      ...(levels ? { levels } : {}),
+      ...(typeof body.max_hops === "number" ? { maxHops: body.max_hops } : {}),
+      ...(typeof body.max_results === "number" ? { maxResults: body.max_results } : {}),
+      ...(typeof body.limit === "number" ? { maxResults: body.limit } : {}),
+      ...(typeof body.max_expansions === "number" ? { maxExpansions: body.max_expansions } : {}),
+      ...(typeof body.timeout_ms === "number" ? { timeoutMs: body.timeout_ms } : {}),
+      ...(typeof body.min_confidence === "number" ? { minConfidence: body.min_confidence } : {}),
+      ...(body.debug === true ? { debug: true } : {}),
+    });
+
+    if (outcome.kind === "workspace_not_found") return c.json(wrapError(404, "workspace not found"), 404);
+    if (outcome.kind === "repository_not_in_workspace") {
+      return c.json(
+        wrapError(404, `repository not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+        404,
+      );
+    }
+    return c.json(wrapOk(outcome.response));
+  });
+
+  /**
+   * Server-side bounds and the propagation matrix, so a caller can see both without
+   * probing. The matrix is RENDERED FROM THE RULES rather than transcribed, so it cannot
+   * drift away from what the engine actually does.
+   */
+  app.post("/impact/bounds", async (c) => {
+    const serviceId = c.req.header("x-tdai-service-id");
+    if (!isValidIdSegment(serviceId)) {
+      return c.json(wrapError(400, "x-tdai-service-id header is required"), 400);
+    }
+    return c.json(
+      wrapOk({
+        max_hops: { default: IMPACT_BOUNDS.defaultMaxHops, hard_maximum: IMPACT_BOUNDS.hardMaxHops },
+        max_results: {
+          default: IMPACT_BOUNDS.defaultMaxResults,
+          hard_maximum: IMPACT_BOUNDS.hardMaxResults,
+        },
+        max_expansions: {
+          default: IMPACT_BOUNDS.defaultMaxExpansions,
+          hard_maximum: IMPACT_BOUNDS.hardMaxExpansions,
+        },
+        timeout_ms: {
+          default: IMPACT_BOUNDS.defaultTimeoutMs,
+          hard_maximum: IMPACT_BOUNDS.hardTimeoutMs,
+        },
+        supported_change_types: PHASE_2D_CHANGE_TYPES,
+        supported_impact_levels: IMPACT_LEVELS,
+        supported_relation_types: PHASE_2B_RELATION_TYPES,
+        propagation_matrix: impactPropagationMatrix(PHASE_2D_CHANGE_TYPES, PHASE_2B_RELATION_TYPES),
       }),
     );
   });

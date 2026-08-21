@@ -175,7 +175,7 @@ describe("MCP tool registry", () => {
     expect(tool("code_explore").endpoint).toBe("/code-graph/explore");
     expect(MCP_TOOLS.filter((t) => t.name.startsWith("code_"))).toHaveLength(8);
     expect(MCP_TOOLS.filter((t) => t.name.startsWith("wiki_"))).toHaveLength(4);
-    expect(MCP_TOOLS.filter((t) => t.name.startsWith("workspace_"))).toHaveLength(7);
+    expect(MCP_TOOLS.filter((t) => t.name.startsWith("workspace_"))).toHaveLength(8);
   });
 });
 

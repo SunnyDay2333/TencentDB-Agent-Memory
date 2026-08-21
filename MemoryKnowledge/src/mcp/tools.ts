@@ -8,10 +8,11 @@
  * Code-Graph (8):         code_search, code_explore, code_callers, code_callees,
  *                          code_impact, code_node, code_status, code_files
  * Wiki (4):               wiki_search, wiki_read, wiki_list, wiki_graph
- * Workspace (7):          workspace_list_repositories, workspace_wiki_search,
+ * Workspace (8):          workspace_list_repositories, workspace_wiki_search,
  *                          workspace_code_search, workspace_code_callers,
  *                          workspace_code_callees, workspace_find_cross_repository_relations,
- *                          workspace_find_cross_repository_paths
+ *                          workspace_find_cross_repository_paths,
+ *                          workspace_analyze_cross_repository_impact
  *
  * The `workspace_` prefix is load-bearing, not decoration. `code_callers` answers
  * "who calls this, inside ONE code graph" and its evidence is `scope: "repository"`;
@@ -26,6 +27,15 @@
  * types — never on connectivity alone. It is a thin forward to the same
  * `/workspace/relations/paths` route the HTTP Agent surface calls; no traversal or
  * composition logic exists in this file or anywhere else in `src/mcp/`.
+ *
+ * `workspace_analyze_cross_repository_impact` (Phase 2D) propagates a TYPED change along
+ * those edges, against their stored direction, and only where the edge's evidence names
+ * what changed. It is a thin forward to `/workspace/impact/analyze`; no propagation rule,
+ * no traversal and no confidence arithmetic exists in `src/mcp/`. Note the two tools are
+ * NOT interchangeable and the difference is not a matter of degree: a path says the code
+ * is connected, an impact says a specific change may travel that connection. `code_impact`
+ * is a third thing again — it is the CodeGraph engine's single-repository query, scoped to
+ * one repository and unrelated to this layer.
  *
  * Every tool here forwards to the same HTTP route the `/v3/tools/call` Agent surface
  * uses, so the two surfaces cannot drift in behaviour — only in naming, which
@@ -377,6 +387,55 @@ export const MCP_TOOLS: McpToolDef[] = [
       required: ["workspace_id", "from_repository_id"],
     },
     endpoint: "/workspace/relations/paths",
+  },
+  {
+    name: "workspace_analyze_cross_repository_impact",
+    description:
+      "Performs evidence-backed static impact analysis over a Workspace's VERIFIED cross-repository relations: given a TYPED change in one repository, which other repositories may it propagate to, through which relation, and on what evidence. The governing rule is reachable != affected — a repository is reported only when the evidence on the traversed edge NAMES the thing that changed, never merely because the graph connects. That is why the change must be typed: symbol_removed, symbol_signature_changed, package_api_changed, http_endpoint_removed, http_endpoint_changed, http_contract_changed or file_changed. An untyped \"something in B changed\" is rejected, because the only way to answer it is to walk every edge, which is reachability. Impact travels AGAINST the stored relation arrow: A --package_dependency--> B means A depends on B, so a change in B may reach A and never the reverse. Each result carries a level describing PROPAGATION STATUS, not severity: direct (one hop, the edge names the changed symbol/route/package), transitive (two or more static hops — the target's build closure contains the changed code, which does NOT establish that the target uses it), or potential (the edge is real but cannot name what changed, e.g. a namespace import, or a contract change with no schema indexed). Every step returns its relation, file, line, quotable snippet, the rule that licensed it and a deterministic explanation. This tool does NOT prove that any code executed, does NOT perform runtime tracing or data-flow analysis, and does NOT score blast radius. READ `coverage`: the relation graph is high-precision and deliberately incomplete (HTTP route recall measured at 0.338), so found=false means only that no verified impact exists in the currently indexed static relation graph — it is NEVER evidence that the change is safe, and this API has no 'safe' verdict by design.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", description: "The Workspace ID (ws-...)" },
+        repository_id: {
+          type: "string",
+          description: "The repository the change happened IN (repo-...). Must belong to the Workspace.",
+        },
+        change_type: {
+          type: "string",
+          enum: [
+            "symbol_removed",
+            "symbol_signature_changed",
+            "package_api_changed",
+            "http_endpoint_removed",
+            "http_endpoint_changed",
+            "http_contract_changed",
+            "file_changed",
+          ],
+          description:
+            "What kind of change. symbol_* requires `symbol`; http_* requires `http_method` and `http_path`; file_changed requires `file`. Supplying a field that has no meaning for the type is an error, not an ignored field.",
+        },
+        symbol: { type: "string", description: "Required for symbol_removed / symbol_signature_changed, e.g. \"verify\"" },
+        qualified_name: { type: "string", description: "Optional: the symbol's qualified form, to disambiguate same-named exports" },
+        file: { type: "string", description: "Required for file_changed. Repository-relative path." },
+        http_method: { type: "string", description: "Required for http_*, e.g. \"GET\"" },
+        http_path: { type: "string", description: "Required for http_*. The path as SERVED, e.g. \"/users/:id\"" },
+        package_name: { type: "string", description: "Optional: narrow a package_api_changed to one package name" },
+        levels: {
+          type: "array",
+          items: { type: "string", enum: ["direct", "transitive", "potential"] },
+          description: "Optional: keep only these levels, e.g. [\"direct\"].",
+        },
+        relation_types: {
+          type: "array",
+          items: { type: "string", enum: ["package_dependency", "import_dependency", "http_call"] },
+          description: "Optional: only let these relation types carry the change.",
+        },
+        max_hops: { type: "integer", minimum: 1, maximum: 5, description: "Max hops (default: 3, server maximum: 5)" },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Max results returned (default: 50)" },
+      },
+      required: ["workspace_id", "repository_id", "change_type"],
+    },
+    endpoint: "/workspace/impact/analyze",
   },
   {
     name: "workspace_find_cross_repository_relations",

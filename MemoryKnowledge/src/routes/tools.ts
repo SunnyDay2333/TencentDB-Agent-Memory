@@ -20,14 +20,20 @@ import type { CodeGraphInstancePool } from "../module.js";
 import type {
   WorkspaceRelationSearchService,
   WorkspacePathSearchService,
+  WorkspaceImpactAnalysisService,
   CrossRepositoryRelationType,
   WorkspacePathSemantic,
+  ImpactLevel,
 } from "../relations/index.js";
 import {
   isCrossRepositoryRelationType,
   isWorkspacePathSemantic,
+  isImpactLevel,
   PHASE_2B_RELATION_TYPES,
   PHASE_2C_PATH_SEMANTICS,
+  PHASE_2D_CHANGE_TYPES,
+  IMPACT_LEVELS,
+  validateChangeDescriptor,
 } from "../relations/index.js";
 import type { WikiSourceManager } from "../engines/wiki/index.js";
 import { executeTool as executeCodeTool } from "../engines/code/index.js";
@@ -48,6 +54,7 @@ export interface ToolsRouteDeps {
   relationSearch?: WorkspaceRelationSearchService;
   /** Optional: the path tool only appears when path composition is wired. */
   pathSearch?: WorkspacePathSearchService;
+  impactAnalysis?: WorkspaceImpactAnalysisService;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -328,6 +335,57 @@ const WORKSPACE_TOOLS: HttpToolDef[] = [
     },
   },
   {
+    name: "analyze_cross_repository_impact",
+    description:
+      "【跨仓库影响面】给定一个**有明确类型**的变更，沿已验证的跨仓库关系推导哪些仓库可能受影响，并给出每一跳的规则与证据。" +
+      "Performs evidence-backed static impact analysis over verified cross-repository relations. " +
+      "第一原则：**reachable ≠ affected**。图上连通不等于会被影响，本工具只在「边上的证据点名了发生变化的那个东西」时才传播。" +
+      "所以变更必须有类型：symbol_removed / symbol_signature_changed / package_api_changed / " +
+      "http_endpoint_removed / http_endpoint_changed / http_contract_changed / file_changed。" +
+      "「B 里有东西改了」这种没有类型的输入会被拒绝，因为它只能靠遍历所有边来回答，那就是可达性而不是影响面。" +
+      "影响的方向与关系存储方向**相反**：A --package_dependency--> B 表示 A 依赖 B，所以 B 变了才可能影响 A，反过来不成立。" +
+      "level 有三种，描述的是**传播状态而不是严重程度**：" +
+      "direct（一跳，且这条边的证据点名了变化的符号 / 路由 / 包）、" +
+      "transitive（多跳且每一跳都是静态关系，只能说目标的构建闭包里含有被改的代码，**不能说目标用到了它**）、" +
+      "potential（边是真的，但证据点不出变化的是什么，例如 namespace import、没有 schema 证据的 contract 变更）。" +
+      "**本工具不证明代码真的执行过，不做运行时追踪，不做数据流分析，也不给 blast radius 打分。**" +
+      "结果里的 coverage 必读：关系图是**高精度但不完整**的（http 路由召回率约 0.338）。" +
+      "**found=false 只代表当前已索引的静态关系图里没有找到影响，绝不代表这次变更是安全的**——本接口在设计上就没有 safe 这个语义。",
+    params: {
+      repository_id: {
+        type: "string",
+        required: true,
+        description: "发生变更的 Repository（repo- 开头，必须属于本 Workspace）",
+      },
+      change_type: {
+        type: "string",
+        required: true,
+        enum: [...PHASE_2D_CHANGE_TYPES],
+        description:
+          "变更类型。symbol_* 需要 symbol；http_* 需要 http_method + http_path；file_changed 需要 file。" +
+          "填了与类型无关的字段会报 400 而不是被忽略。",
+      },
+      symbol: { type: "string", required: false, description: "symbol_removed / symbol_signature_changed 必填，如 \"verify\"" },
+      qualified_name: { type: "string", required: false, description: "可选：符号的限定名，用于区分同名导出" },
+      file: { type: "string", required: false, description: "file_changed 必填，仓库内相对路径" },
+      http_method: { type: "string", required: false, description: "http_* 必填，如 \"GET\"" },
+      http_path: { type: "string", required: false, description: "http_* 必填，服务端实际提供的路径，如 \"/users/:id\"" },
+      package_name: { type: "string", required: false, description: "可选：package_api_changed 时缩小到某个包名" },
+      levels: {
+        type: "array",
+        required: false,
+        description: "可选：只要这些 level，如 [\"direct\"]",
+      },
+      relation_types: {
+        type: "array",
+        required: false,
+        description: "可选：只允许这些关系类型传播变更",
+      },
+      max_hops: { type: "integer", required: false, default: 3, description: "最大跳数，服务端上限 5" },
+      limit: { type: "integer", required: false, default: 50, description: "返回条数上限，服务端上限 500" },
+    },
+  },
+  {
     name: "search_wikis",
     description:
       "【跨仓库首选】一次调用检索该 Workspace 的仓库文档。服务端会自动完成：" +
@@ -358,6 +416,8 @@ const CODE_TOOL_NAMES = new Set(["search_code", "code_callers", "code_callees"])
 const RELATION_TOOL_NAMES = new Set(["find_cross_repository_relations"]);
 /** The path subset — gated on path composition actually being wired. */
 const PATH_TOOL_NAMES = new Set(["find_cross_repository_paths"]);
+/** The impact subset — gated on impact analysis actually being wired. */
+const IMPACT_TOOL_NAMES = new Set(["analyze_cross_repository_impact"]);
 /** Agent tool name → the code operation it runs. */
 const CODE_TOOL_OPERATION: Record<string, CodeRetrievalOperation> = {
   search_code: "search",
@@ -374,6 +434,7 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
   const {
     wikiService, wikiMgr, cgService, instancePool,
     workspaceService, workspaceRetriever, workspaceCodeSearch, relationSearch, pathSearch,
+    impactAnalysis,
   } = deps;
 
   // ── POST /tools/list ──
@@ -406,7 +467,8 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
         (t) =>
           (workspaceCodeSearch || !CODE_TOOL_NAMES.has(t.name)) &&
           (relationSearch || !RELATION_TOOL_NAMES.has(t.name)) &&
-          (pathSearch || !PATH_TOOL_NAMES.has(t.name)),
+          (pathSearch || !PATH_TOOL_NAMES.has(t.name)) &&
+          (impactAnalysis || !IMPACT_TOOL_NAMES.has(t.name)),
       );
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "knowledge resource not found"), 404);
@@ -483,6 +545,13 @@ export function createToolsRoutes(deps: ToolsRouteDeps): Hono {
 
       const row = workspaceService.getWorkspace(serviceId, knowledgeId);
       if (!row) return c.json(wrapError(404, "workspace not found"), 404);
+
+      if (IMPACT_TOOL_NAMES.has(toolName)) {
+        if (!impactAnalysis) {
+          return c.json(wrapError(503, "cross-repository impact analysis is not available"), 503);
+        }
+        return executeWorkspaceImpactTool(serviceId, knowledgeId, toolParams, impactAnalysis);
+      }
 
       if (PATH_TOOL_NAMES.has(toolName)) {
         if (!pathSearch) {
@@ -895,6 +964,104 @@ async function executeWorkspacePathTool(
     ...(semantics ? { semantics } : {}),
     ...(typeof params.max_hops === "number" ? { maxHops: params.max_hops } : {}),
     ...(typeof params.limit === "number" ? { maxPaths: params.limit } : {}),
+  });
+
+  if (outcome.kind === "workspace_not_found") {
+    return Response.json(wrapError(404, "workspace not found"), { status: 404 });
+  }
+  if (outcome.kind === "repository_not_in_workspace") {
+    return Response.json(
+      wrapError(404, `repository not in this workspace: ${outcome.repositoryIds.join(", ")}`),
+      { status: 404 },
+    );
+  }
+  return Response.json(wrapOk(outcome.response));
+}
+
+/**
+ * `analyze_cross_repository_impact` — the Agent surface over Phase 2D.
+ *
+ * Same discipline as the path tool: the Agent gets the question and the bounds it can
+ * reason about, and NOT the operator knobs. Deliberately absent here:
+ *
+ *   - `debug`, which returns the propagations the rules declined. That is a diagnostic
+ *     about why the engine said no, not an answer, and an Agent that saw a list of
+ *     rejected repositories would be strongly tempted to report them as maybes;
+ *   - `min_confidence`, `max_expansions` and `timeout_ms`, which are traversal
+ *     infrastructure. Exposing them would let a caller silently reshape what "no impact"
+ *     means between two identical questions — and "no impact" is the one answer in this
+ *     API that must never be cheap to manufacture.
+ *
+ * Validation is the shared `validateChangeDescriptor`, so the Agent gets exactly the same
+ * errors as the HTTP route for exactly the same mistakes.
+ */
+async function executeWorkspaceImpactTool(
+  serviceId: string,
+  workspaceId: string,
+  params: Record<string, unknown>,
+  impactAnalysis: WorkspaceImpactAnalysisService,
+): Promise<Response> {
+  const repositoryId = params.repository_id;
+  if (typeof repositoryId !== "string" || !isWorkspaceRepositoryId(repositoryId)) {
+    return Response.json(wrapError(400, "repository_id must be a repo- id"), { status: 400 });
+  }
+
+  const validation = validateChangeDescriptor({
+    workspaceId,
+    repositoryId,
+    changeType: params.change_type,
+    symbol: params.symbol,
+    qualifiedName: params.qualified_name,
+    file: params.file,
+    httpMethod: params.http_method,
+    httpPath: params.http_path,
+    packageName: params.package_name,
+    description: params.description,
+  });
+  if (!validation.ok) {
+    return Response.json(
+      wrapError(400, validation.problems.map((pr) => `${pr.field}: ${pr.message}`).join("; ")),
+      { status: 400 },
+    );
+  }
+
+  let relationTypes: CrossRepositoryRelationType[] | undefined;
+  if (params.relation_types !== undefined) {
+    if (!Array.isArray(params.relation_types)) {
+      return Response.json(wrapError(400, "relation_types must be an array"), { status: 400 });
+    }
+    const invalid = params.relation_types.filter((v) => !isCrossRepositoryRelationType(v));
+    if (invalid.length > 0) {
+      return Response.json(
+        wrapError(400, `unknown relation type: ${invalid.join(", ")}. Supported: ${PHASE_2B_RELATION_TYPES.join(", ")}`),
+        { status: 400 },
+      );
+    }
+    relationTypes = params.relation_types as CrossRepositoryRelationType[];
+  }
+
+  let levels: ImpactLevel[] | undefined;
+  if (params.levels !== undefined) {
+    if (!Array.isArray(params.levels)) {
+      return Response.json(wrapError(400, "levels must be an array"), { status: 400 });
+    }
+    const invalid = params.levels.filter((v) => !isImpactLevel(v));
+    if (invalid.length > 0) {
+      return Response.json(
+        wrapError(400, `unknown impact level: ${invalid.join(", ")}. Supported: ${IMPACT_LEVELS.join(", ")}`),
+        { status: 400 },
+      );
+    }
+    levels = params.levels as ImpactLevel[];
+  }
+
+  const outcome = impactAnalysis.analyze({
+    serviceId,
+    change: validation.change,
+    ...(relationTypes ? { relationTypes } : {}),
+    ...(levels ? { levels } : {}),
+    ...(typeof params.max_hops === "number" ? { maxHops: params.max_hops } : {}),
+    ...(typeof params.limit === "number" ? { maxResults: params.limit } : {}),
   });
 
   if (outcome.kind === "workspace_not_found") {
